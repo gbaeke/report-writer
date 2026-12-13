@@ -105,6 +105,8 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
 Which failures are handled, which are still open, and the fixes in
 order: [docs/reliability.md](docs/reliability.md). The less obvious parts of how it works:
 [docs/implementation-notes.md](docs/implementation-notes.md).
+The general pattern behind it, for any app where an agent works in the background and must survive crashes:
+[docs/pattern.md](docs/pattern.md).
 
 ## Develop
 
