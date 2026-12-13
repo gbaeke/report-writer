@@ -25,7 +25,7 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
 | Agent asks a question; the answer is given in the UI | The run waits with no worker busy, resumes on either worker after the answer. |
 | Cancel while the agent waits for an answer | "Cancelling…" until the scheduler confirms, then "Cancelled"; Delete only after that. |
 
-### Covered by automated tests (`scripts/check.sh`, 45 tests, including an end-to-end test on the DTS emulator)
+### Covered by automated tests (`scripts/check.sh`, including an end-to-end test on the DTS emulator)
 
 - **Lost start**: the API dies between saving a run and handing it to the scheduler. After 30 s the background
   check resubmits it under the same instance id, but only if the scheduler has no record of it and no worker has
@@ -117,10 +117,11 @@ user can also take all the capacity.
    first. The rest wait in PostgreSQL, not in the scheduler.
    - It runs on every start and in the background check (every 3 s). A PostgreSQL advisory lock keeps two API
      replicas from admitting at the same time; `submitted_at` marks a run as handed over.
-   - Slots are taken by queued (submitted), running and cancelling runs. A run waiting for an answer takes no slot:
-     it uses no worker and no model.
-   - The run page and the list show "Waiting for a free slot" and how many runs are ahead. A waiting run can be
-     cancelled and deleted at no cost: the scheduler never saw it.
+   - Waiting for an answer releases the slot. The API persists answers in `pending_answer`, then prioritizes
+     them over new starts. It reserves a slot before delivery. A later sweep retries an interrupted delivery
+     while the original interrupt remains pending. The watchdog clock restarts on resumption.
+   - Cancelling a queued answer terminates its existing scheduler instance. Cancelling an unsubmitted revision
+     needs no scheduler call. Deletion still purges all previous rounds and the shared checkpoints.
    - If the API stops between marking a run and handing it over, the background check resubmits it after 30 s (the
      existing lost-start recovery).
    - Result for 20 starts by 10 people: 6 run at full speed, the rest follow as slots free up.

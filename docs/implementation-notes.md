@@ -27,7 +27,8 @@ How things actually work under the hood, where that isn't what you'd guess from 
   shared Docker volume). Worth it once the agent produces binary files (docx, xlsx, charts) or other tools must
   read the files. Costs: a second storage system, SMB latency on every call, a volume to manage. Not done yet.
 - **Uploads are converted once.** markitdown runs at upload; the original bytes and the Markdown both sit in
-  `source_files`. A run copies the Markdown into its own namespace at start, so later changes never reach it.
+  `source_files`. The API binds the source store to the same PostgreSQL transaction as the new run. Admission
+  sees the run only after all documents are present. Duplicate paths get numbered suffixes.
 
 ## Durable execution
 

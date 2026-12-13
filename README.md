@@ -81,13 +81,16 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
           (app tables + LangGraph checkpoints) ◄──── agent state ────┘
 ```
 
-- One id per run: the app's run id is the DTS instance id and the LangGraph thread id.
+- A run keeps one LangGraph thread. Each revision has its own DTS instance, such as `run-x-r2` for version 2.
 - The scheduler decides what runs next and re-delivers a step whose worker died. The agent's state (messages,
   plan) is in PostgreSQL, never in the scheduler's payloads.
 - The agent is a deep agent **without sub-agents**, limited to its own tools: `write_todos` (the plan),
   `research` (a demo stub), `save_section`, `save_report`, `ask_user` (a LangGraph interrupt).
-- At most `MAX_ACTIVE_RUNS` runs (and `MAX_ACTIVE_RUNS_PER_USER` per user) work at the same time; the rest wait in
-  the app's queue and start by themselves when a slot frees up. Model calls are retried on 429s and timeouts.
+- Both starts and resumptions respect `MAX_ACTIVE_RUNS` and `MAX_ACTIVE_RUNS_PER_USER`. The app saves your answer
+  immediately and gives resumptions priority when a slot opens. Model calls are retried on 429s and timeouts.
+- Each run and its source files become visible together. Duplicate filenames get numbered suffixes.
+- If a revision fails or is cancelled, the last saved version opens with its original charts. The unfinished
+  draft stays available separately.
 - The API refreshes active runs in the background, pausing three seconds between sweeps. The list reads PostgreSQL
   directly. Opening a run also checks its scheduler status immediately.
 - If the API stops between saving a queued run and submitting it, it retries with the same instance ID after 30

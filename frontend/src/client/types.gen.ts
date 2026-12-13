@@ -1257,7 +1257,12 @@ export type AddCommentData = {
          */
         run_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Version
+         */
+        version?: number | null;
+    };
     url: '/api/runs/{run_id}/comments';
 };
 
@@ -1355,7 +1360,12 @@ export type ReviseRunData = {
          */
         run_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Version
+         */
+        version?: number | null;
+    };
     url: '/api/runs/{run_id}/revise';
 };
 

@@ -107,7 +107,12 @@ def test_waiting_run(settings, session_factory, cancel):
             assert runner.state(run_id).status == "missing"
             return
 
-        runner.answer(run_id, state.question_id, "Flanders")
+        with session_factory() as s:
+            run = s.get_one(Run, run_id)
+            runs.refresh(s, runner, run)
+            runs.answer(s, runner, run, "Flanders", runs.Limits(0, 0))
+            assert runs.in_app_queue(run)
+        runs.reconcile(session_factory, runner, runs.Limits(1, 1))
         state = wait_for(lambda: runner.state(run_id), lambda st: st.status != "running")
         assert state.status == "completed", state.error
 
@@ -119,7 +124,7 @@ def test_waiting_run(settings, session_factory, cancel):
                 "Market size"
             ]
             workers = set(s.scalars(select(RunEvent.worker).where(RunEvent.run_id == run_id)))
-        assert workers == {"e2e-worker"}
+        assert workers == {"e2e-worker", "api"}
         # the agent's state is in PostgreSQL, under the run id, and the answer is in it
         saved = checkpointer.get_tuple({"configurable": {"thread_id": run_id, "checkpoint_ns": ""}})
         assert saved is not None
@@ -159,7 +164,14 @@ def test_file_space(settings, session_factory):
         with session_factory() as s:
             s.add(Run(id=run_id, definition={}, title="t", status="running", submitted_at=datetime.now(UTC)))
             s.commit()
-        files.put_sources(store, run_id, {"brief.md": "# Brief\n\nThe region is Flanders."})
+        with session_factory() as s:
+            runner.put_sources(s, run_id, {"partial.md": "Never published"})
+            assert files.list_files(store, run_id) == []
+            s.rollback()
+            assert files.list_files(store, run_id) == []
+            runner.put_sources(s, run_id, {"brief.md": "# Brief\n\nThe region is Flanders."})
+            s.commit()
+            assert files.read_file(store, run_id, "/sources/brief.md") is not None
         files.put_sources(store, other, {"secret.md": "not yours"})
 
         runner.start(run_id, "Write a short report.")

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, update
 from report_writer import runs
 from report_writer.api.errors import ApiError
 from report_writer.durable import RunState
-from report_writer.models import Run, RunEvent, RunSection
+from report_writer.models import ReportVersion, Run, RunEvent, RunSection
 from report_writer.progress import Progress
 from report_writer.runs import Limits, brief
 
@@ -156,9 +156,9 @@ def test_two_requests_with_the_same_question_resume_only_once(client, runner, ru
     client.get(f"/api/runs/{rid}")
     with session_factory() as first, session_factory() as second:
         a, b = first.get_one(Run, rid), second.get_one(Run, rid)
-        runs.answer(first, runner, a, "A")
+        runs.answer(first, runner, a, "A", LIMITS)
         with pytest.raises(ApiError) as err:
-            runs.answer(second, runner, b, "B")
+            runs.answer(second, runner, b, "B", LIMITS)
         assert err.value.status == 409
     assert runner.answers == [(rid, "q1", "A")]
 
@@ -394,6 +394,8 @@ def test_review_round_trip(client, runner, run, session_factory):
     assert [v["version"] for v in client.get(f"{path}/versions").json()] == [1, 2]
     assert "grew fast" in client.get(f"{path}/versions/1").json()["report"]
     assert "grew 18%" in client.get(f"{path}/versions/2").json()["report"]
+    assert client.post(f"{path}/comments?version=1", json=text).status_code == 409
+    assert client.post(f"{path}/revise?version=1").json()["error"]["code"] == "stale_version"
     replies = {c["id"]: (c["status"], c["reply"]) for c in client.get(f"{path}/comments").json()}
     assert replies[first["id"]] == ("answered", "Added: +18% quarter on quarter.")
 
@@ -421,3 +423,194 @@ def test_the_watchdog_stops_a_round_that_works_too_long(client, runner, session_
 
     runs.reconcile(session_factory, runner, Limits(total=6, per_user=6, max_minutes=0))  # 0: off
     assert runner.cancelled == [slow]
+
+
+@pytest.mark.parametrize("outcome", ["completed", "waiting", "cancelled"])
+def test_watchdog_checks_scheduler_before_stopping(client, runner, run, session_factory, outcome):
+    rid = run["id"]
+    with session_factory.begin() as s:
+        row = s.get_one(Run, rid)
+        row.submitted_at = datetime.now(UTC) - timedelta(hours=1)
+        row.status = "running"
+        row.report = "Saved report"
+    runner.states[rid] = (
+        RunState("running", question_id="q", question="Where?") if outcome == "waiting" else RunState(outcome)
+    )
+    runs.reconcile(session_factory, runner, Limits(2, 1, 10))
+    assert not runner.cancelled
+    assert client.get("/api/runs").json()[0]["status"] == outcome
+    if outcome == "completed":
+        assert client.get(f"/api/runs/{rid}/versions/1").json()["report"] == "Saved report"
+
+
+def test_completion_wins_watchdog_race(client, runner, run, session_factory, monkeypatch):
+    rid = run["id"]
+    with session_factory.begin() as s:
+        s.get_one(Run, rid).submitted_at = datetime.now(UTC) - timedelta(hours=1)
+    monkeypatch.setattr(runner, "cancel", lambda key: runner.states.update({key: RunState("completed")}))
+    runs.reconcile(session_factory, runner, Limits(2, 1, 10))
+    assert client.get("/api/runs").json()[0]["status"] == "completed"
+
+
+def test_copy_failure_never_publishes_a_run(client, runner, session_factory, monkeypatch):
+    definition = client.post("/api/definitions", json=DEFINITION).json()
+
+    def fail_copy(session, run_id, documents):
+        with session_factory() as concurrent:
+            assert concurrent.get(Run, run_id) is None
+            runs.admit(concurrent, runner, LIMITS)
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(runner, "put_sources", fail_copy)
+    response = client.post(f"/api/definitions/{definition['id']}/runs", files={"files": ("brief.txt", b"test")})
+    assert response.status_code == 502
+    runs.reconcile(session_factory, runner, LIMITS)
+    assert not runner.started
+    assert client.get("/api/runs").json() == []
+
+
+def test_duplicate_and_normalized_filenames_are_preserved(client, runner):
+    definition = client.post("/api/definitions", json=DEFINITION).json()
+    path = f"/api/definitions/{definition['id']}"
+    for name in ("a!.txt", "a_.txt"):
+        assert client.post(f"{path}/files", files={"file": (name, name.encode())}).status_code == 201
+    result = client.post(f"{path}/runs", files=[("files", ("a_.txt", text)) for text in (b"one", b"two")])
+    docs = runner.files[result.json()["id"]]
+    assert set(docs.values()) == {"a!.txt", "a_.txt", "one", "two"}
+    assert "/sources/a_.txt (4).md" in docs
+
+
+@pytest.mark.parametrize("limits", [Limits(1, 5), Limits(5, 1)])
+def test_resume_waits_for_capacity_and_precedes_new_work(client, runner, run, session_factory, limits):
+    rid = run["id"]
+    runner.states[rid] = RunState("running", question_id="q", question="Where?")
+    client.get(f"/api/runs/{rid}")
+    new = f"/api/definitions/{run['definition_id']}/runs"
+    busy = client.post(new).json()["id"]
+    with session_factory() as s:
+        row = s.get_one(Run, rid)
+        runs.answer(s, runner, row, "Gent", limits)
+        assert runs.in_app_queue(row)
+        assert not runner.answers
+        assert row.pending_answer == "Gent"
+        assert runs.working_since(s, row) is None
+    with session_factory.begin() as s:
+        s.add(Run(id="new", title="Next", status="queued", definition={}, pending_input="new"))
+        s.get_one(Run, busy).status = "completed"
+        s.execute(update(RunEvent).where(RunEvent.run_id == rid).values(at=datetime.now(UTC) - timedelta(hours=1)))
+        s.get_one(Run, rid).submitted_at = datetime.now(UTC) - timedelta(hours=1)
+    runs.reconcile(session_factory, runner, limits)
+    runner.states[rid] = RunState("running")
+    runs.reconcile(session_factory, runner, Limits(limits.total, limits.per_user, 1))
+    assert runner.answers == [(rid, "q", "Gent")]
+    assert "new" not in runner.started
+    assert client.get(f"/api/runs/{rid}").json()["status"] == "running"
+
+
+def test_cancel_queued_answer_terminates_existing_instance(client, runner, run, session_factory):
+    rid = run["id"]
+    runner.states[rid] = RunState("running", question_id="q", question="Where?")
+    client.get(f"/api/runs/{rid}")
+    with session_factory() as s:
+        runs.answer(s, runner, s.get_one(Run, rid), "Gent", Limits(0, 0))
+    assert client.post(f"/api/runs/{rid}/cancel").json()["status"] == "cancelled"
+    runs.reconcile(session_factory, runner, LIMITS)
+    assert runner.cancelled == [rid]
+    assert runner.answers == []
+
+
+def test_old_poll_cannot_complete_a_new_revision(client, runner, run, session_factory):
+    rid = run["id"]
+    path = f"/api/runs/{rid}"
+    Progress(session_factory).save_report(rid, "Title", "First")
+    client.get(path)
+    with session_factory() as s:
+        old = s.get_one(Run, rid)
+        runner.states[rid] = RunState("completed")
+        client.get(path)
+        client.post(f"{path}/comments", json={"target": "text", "body": "Change it"})
+        client.post(f"{path}/revise")
+        assert client.get(path).json()["status"] == "running"
+        runs.refresh(s, runner, old)
+        assert (old.version, old.status) == (2, "running")
+        assert s.get(ReportVersion, (rid, 2)) is None
+
+
+def test_delete_cancelled_queued_revision_purges_prior_history(client, runner, run, session_factory):
+    rid = run["id"]
+    path = f"/api/runs/{rid}"
+    Progress(session_factory).save_report(rid, "Title", "First")
+    runner.states[rid] = RunState("completed")
+    client.get(path)
+    client.post(f"{path}/comments", json={"target": "text", "body": "Change it"})
+    with session_factory() as s:
+        runs.revise(s, runner, s.get_one(Run, rid), Limits(0, 0))
+    assert client.post(f"{path}/cancel").json()["status"] == "cancelled"
+    assert client.get(f"{path}/versions/1").json()["report"].endswith("First\n")
+    assert client.delete(path).status_code == 204
+    assert runner.purged == [rid]
+    assert runner.deleted == [rid]
+
+
+def test_chart_snapshot_survives_revision(client, runner, run, session_factory):
+    rid = run["id"]
+    path = f"/api/runs/{rid}"
+    progress = Progress(session_factory)
+    progress.save_report(rid, "Title", "Summary")
+    for version in (1, 2):
+        spec = {
+            "type": "hbar",
+            "categories": ["Ghent", "Bruges"],
+            "series": [{"name": "Sites", "values": [version, 0]}],
+        }
+        progress.save_chart(rid, "sites", spec)
+        runner.states[rid if version == 1 else f"{rid}-r2"] = RunState("completed")
+        assert client.get(path).json()["status"] == "completed"
+        if version == 1:
+            client.post(f"{path}/comments", json={"target": "chart", "body": "Change it"})
+            client.post(f"{path}/revise")
+    chart = f"{path}/charts/sites.svg"
+    assert client.get(chart).headers["cache-control"] == "no-store"
+    for version in (1, 2):
+        assert f"Ghent: {version}</title>" in client.get(f"{chart}?version={version}").text
+
+
+def test_resume_delivery_retried_after_interruption(client, runner, run, session_factory, monkeypatch):
+    rid = run["id"]
+    runner.states[rid] = RunState("running", question_id="q", question="Where?")
+    client.get(f"/api/runs/{rid}")
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("scheduler temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "answer", unavailable)
+        response = client.post(f"/api/runs/{rid}/answer", json={"answer": "Gent"})
+        assert response.status_code == 200
+    runs.reconcile(session_factory, runner, LIMITS)
+    runs.reconcile(session_factory, runner, LIMITS)
+    assert runner.answers == [(rid, "q", "Gent")]
+
+
+@pytest.mark.parametrize("operation", ["post", "patch", "delete"])
+def test_comment_write_overtaken_by_revision(client, runner, run, session_factory, monkeypatch, operation):
+    rid = run["id"]
+    path = f"/api/runs/{rid}"
+    Progress(session_factory).save_report(rid, "Title", "First")
+    runner.states[rid] = RunState("completed")
+    client.get(path)
+    comment = client.post(f"{path}/comments", json={"target": "text", "body": "Original"}).json()
+    lock = runs.lock_run
+
+    def revise_first(session, row):
+        # The request loaded version 1. Another session submits it before the write gets the lock.
+        monkeypatch.setattr(runs, "lock_run", lock)
+        with session_factory() as other:
+            runs.revise(other, runner, other.get_one(Run, rid), LIMITS)
+        lock(session, row)
+
+    monkeypatch.setattr(runs, "lock_run", revise_first)
+    url = f"{path}/comments" if operation == "post" else f"{path}/comments/{comment['id']}"
+    response = client.request(operation, url, json={"target": "text", "body": "Late"})
+    assert response.status_code == 409
+    assert [(c["body"], c["status"]) for c in client.get(f"{path}/comments").json()] == [("Original", "sent")]

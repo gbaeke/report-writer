@@ -93,6 +93,7 @@ class Run(Base):
     error: Mapped[str | None] = mapped_column(Text)
     question: Mapped[str | None] = mapped_column(Text)
     question_id: Mapped[str | None] = mapped_column(String(200))
+    pending_answer: Mapped[str | None] = mapped_column(Text)  # accepted, awaiting admission or delivery
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # handed to the scheduler
     # revisions: each round is its own Durable Task instance on the same LangGraph thread (the run id)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # the round being written or shown

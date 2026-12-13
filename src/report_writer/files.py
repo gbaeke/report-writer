@@ -69,7 +69,9 @@ class RunFiles(StoreBackend):
 def put_sources(store: BaseStore, run_id: str, documents: dict[str, str]) -> None:
     """Copy a run's source documents (name -> Markdown) into its /sources/ folder. Safe to repeat."""
     backend = StoreBackend(store=store, namespace=lambda _rt: namespace(run_id))
-    backend.upload_files([(f"{SOURCES}{name}", text.encode()) for name, text in documents.items()])
+    results = backend.upload_files([(f"{SOURCES}{name}", text.encode()) for name, text in documents.items()])
+    if len(results) != len(documents) or any(result.error for result in results):
+        raise RuntimeError("Incomplete source upload")
 
 
 def list_files(store: BaseStore, run_id: str) -> list[tuple[str, int]]:

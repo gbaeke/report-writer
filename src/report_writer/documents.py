@@ -30,7 +30,10 @@ def to_markdown(name: str, data: bytes) -> str:
     if len(data) > MAX_BYTES:
         raise DocumentError(f"{name}: larger than {MAX_BYTES // (1024 * 1024)} MB.")
     try:
-        result = MarkItDown().convert_stream(io.BytesIO(data), stream_info=StreamInfo(extension=extension))
+        # Charset detection can mistake short ASCII notes for UTF-16.
+        plain_ascii = extension in {".txt", ".md"} and data.isascii() and b"\0" not in data
+        info = StreamInfo(extension=extension, charset="utf-8" if plain_ascii else None)
+        result = MarkItDown().convert_stream(io.BytesIO(data), stream_info=info)
     except Exception as e:
         raise DocumentError(f"{name}: could not be read ({e}).") from e
     text = result.markdown.strip()

@@ -16,6 +16,7 @@ from langgraph.store.postgres import PostgresStore
 from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
+from sqlalchemy.orm import Session
 
 from . import files
 from .config import Settings
@@ -47,7 +48,7 @@ class Runner(Protocol):
     def cancel(self, instance_id: str) -> None: ...
     def delete(self, thread_id: str, instance_ids: list[str] | None = None) -> None: ...
     # the run's file space (files.py): its sources and the agent's notes
-    def put_sources(self, run_id: str, documents: dict[str, str]) -> None: ...
+    def put_sources(self, session: Session, run_id: str, documents: dict[str, str]) -> None: ...
     def list_files(self, run_id: str) -> list[tuple[str, int]]: ...
     def read_file(self, run_id: str, path: str) -> str | None: ...
     def delete_files(self, run_id: str) -> None: ...
@@ -115,9 +116,12 @@ class DurableRunner:
         self.checkpointer = checkpointer
         self.store = store
 
-    def put_sources(self, run_id: str, documents: dict[str, str]) -> None:
-        if self.store and documents:
-            files.put_sources(self.store, run_id, documents)
+    def put_sources(self, session: Session, run_id: str, documents: dict[str, str]) -> None:
+        # Bind the store to the run's transaction. The usual pool would commit each file independently.
+        connection = session.connection().connection.driver_connection
+        if connection is None:
+            raise RuntimeError("The source transaction has no database connection")
+        files.put_sources(PostgresStore(connection), run_id, documents)
 
     def list_files(self, run_id: str) -> list[tuple[str, int]]:
         return files.list_files(self.store, run_id) if self.store else []

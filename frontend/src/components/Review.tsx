@@ -10,6 +10,7 @@ import {
   getVersionOptions,
   listCommentsOptions,
   listCommentsQueryKey,
+  listRunsQueryKey,
   listVersionsOptions,
   reviseRunMutation,
 } from '@/client/@tanstack/react-query.gen'
@@ -27,14 +28,15 @@ type Draft = { anchor: Anchor; x: number; y: number; element?: HTMLElement }
 export function Review({ run }: { run: RunDetail }) {
   const qc = useQueryClient()
   const path = { path: { run_id: run.id } }
-  const comments = useQuery(listCommentsOptions(path))
-  const versions = useQuery(listVersionsOptions(path))
+  const comments = useQuery({ ...listCommentsOptions(path), staleTime: 0 })
+  const versions = useQuery({ ...listVersionsOptions(path), staleTime: 0 })
   const [viewing, setViewing] = useState<number | null>(null) // null: the latest version
-  const version = viewing ?? run.version
-  const latest = viewing == null || viewing === run.version
+  const completed = run.status === 'completed'
+  const version = viewing ?? (completed ? run.version : (versions.data?.at(-1)?.version ?? 0))
+  const latest = completed && version === run.version
   const old = useQuery({
     ...getVersionOptions({ path: { run_id: run.id, version } }),
-    enabled: !latest,
+    enabled: !latest && version > 0,
   })
   const report = latest ? (run.report ?? '') : (old.data?.report ?? '')
   const article = useRef<HTMLElement>(null)
@@ -42,12 +44,16 @@ export function Review({ run }: { run: RunDetail }) {
   const [active, setActive] = useState<number | null>(null)
 
   const refresh = () => qc.invalidateQueries({ queryKey: listCommentsQueryKey(path) })
-  const onError = (err: unknown) => toast.error(errorMessage(err))
+  const onError = (err: unknown) => {
+    toast.error(errorMessage(err))
+    void qc.invalidateQueries({ queryKey: getRunQueryKey(path) })
+  }
   const add = useMutation({ ...addCommentMutation(), onSuccess: () => void refresh(), onError })
   const revise = useMutation({
     ...reviseRunMutation(),
     onSuccess: () => {
       void refresh()
+      void qc.invalidateQueries({ queryKey: listRunsQueryKey() })
       void qc.invalidateQueries({ queryKey: getRunQueryKey(path) })
     },
     onError,
@@ -56,6 +62,11 @@ export function Review({ run }: { run: RunDetail }) {
   const shown = (comments.data ?? []).filter((c) => c.version === version)
   const open = shown.filter((c) => c.status === 'open')
   useHighlights(article, shown, active, report)
+
+  if (!completed && !version) {
+    if (versions.isError) return <p className="text-danger">{errorMessage(versions.error)}</p>
+    return versions.isPending ? <p>Loading saved versions…</p> : <p>No saved versions.</p>
+  }
 
   // text: a selection inside the report (not inside a chart) opens the comment box under it
   const onMouseUp = () => {
@@ -124,7 +135,13 @@ export function Review({ run }: { run: RunDetail }) {
             </>
           )}
         </div>
-        {!latest && (
+        {!completed && (
+          <p className="text-sm text-fg-muted">
+            Showing saved version {version}. Version {run.version} was{' '}
+            {run.status === 'failed' ? 'unsuccessful' : 'cancelled'}.
+          </p>
+        )}
+        {completed && !latest && (
           <p className="rounded bg-muted px-3 py-2 text-sm">
             Version {version}, with the comments that led to version {version + 1}.{' '}
             <button className="text-accent underline" onClick={() => setViewing(null)}>
@@ -132,12 +149,10 @@ export function Review({ run }: { run: RunDetail }) {
             </button>
           </p>
         )}
+        {!latest && old.isPending && <p>Loading version {version}…</p>}
+        {!latest && old.isError && <p className="text-danger">{errorMessage(old.error)}</p>}
         <article ref={article} className="markdown" onMouseUp={onMouseUp}>
-          <ReportMarkdown
-            runId={run.id}
-            version={latest ? undefined : version}
-            onComment={latest ? onComment : undefined}
-          >
+          <ReportMarkdown runId={run.id} version={version} onComment={latest ? onComment : undefined}>
             {report}
           </ReportMarkdown>
         </article>
@@ -163,7 +178,7 @@ export function Review({ run }: { run: RunDetail }) {
           <button
             className="btn-primary w-full justify-center"
             disabled={open.length === 0 || revise.isPending}
-            onClick={() => revise.mutate(path)}
+            onClick={() => revise.mutate({ ...path, query: { version } })}
           >
             <RefreshCw className="size-4" /> Update report{open.length > 0 && ` (${open.length})`}
           </button>
@@ -177,7 +192,7 @@ export function Review({ run }: { run: RunDetail }) {
           onCancel={() => setDraft(null)}
           onSave={(body) =>
             add.mutate(
-              { ...path, body: { ...draft.anchor, body } },
+              { ...path, query: { version }, body: { ...draft.anchor, body } },
               {
                 onSuccess: () => {
                   setDraft(null)
@@ -278,7 +293,9 @@ function CommentCard({
           </button>
         </div>
       )}
-      {c.status === 'sent' && <p className="mt-1 text-xs text-fg-muted">The agent is working on it…</p>}
+      {c.status === 'sent' && (
+        <p className="mt-1 text-xs text-fg-muted">{onJump ? 'No reply recorded.' : 'The agent is working on it…'}</p>
+      )}
       {c.reply && (
         <p className="mt-1.5 border-l-2 border-accent pl-2 text-xs">
           <span className="font-medium">Agent:</span> {c.reply}

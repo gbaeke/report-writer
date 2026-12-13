@@ -144,10 +144,18 @@ export function RunPage() {
         </Banner>
       )}
 
-      {r.status === 'completed' ? (
+      {r.status === 'completed' || (finished && r.version > 1) ? (
         // A finished report gets the full width; how it was made stays one click away.
         <>
-          <Review run={r} />
+          <Review key={`${r.id}-${r.version}`} run={r} />
+          {r.status !== 'completed' && (
+            <details>
+              <summary className="cursor-pointer text-sm text-fg-muted">
+                Unfinished draft of version {r.version}
+              </summary>
+              <Report run={r} />
+            </details>
+          )}
           <details className="group">
             <summary className="cursor-pointer text-sm text-fg-muted select-none hover:text-fg">
               <span className="group-open:hidden">Show</span>
@@ -366,6 +374,7 @@ function Files({ runId, active }: { runId: string; active: boolean }) {
 }
 
 function Report({ run }: { run: RunDetail }) {
+  const live = !TERMINAL.has(run.status)
   if (run.report) {
     const download = () => {
       const url = URL.createObjectURL(new Blob([run.report ?? ''], { type: 'text/markdown' }))
@@ -384,7 +393,9 @@ function Report({ run }: { run: RunDetail }) {
           </button>
         </div>
         <article className="markdown">
-          <ReportMarkdown runId={run.id}>{run.report}</ReportMarkdown>
+          <ReportMarkdown runId={run.id} live={live}>
+            {run.report}
+          </ReportMarkdown>
         </article>
       </section>
     )
@@ -398,7 +409,9 @@ function Report({ run }: { run: RunDetail }) {
           <h2>
             {s.index}. {s.title}
           </h2>
-          <ReportMarkdown runId={run.id}>{s.markdown}</ReportMarkdown>
+          <ReportMarkdown runId={run.id} live={live}>
+            {s.markdown}
+          </ReportMarkdown>
           <p className="text-xs text-fg-muted">Saved by {s.worker}</p>
         </article>
       ))}

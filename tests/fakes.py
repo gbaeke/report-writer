@@ -5,6 +5,7 @@ from typing import Any
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from sqlalchemy.orm import Session
 
 from report_writer.durable import RunState
 
@@ -42,7 +43,7 @@ class FakeRunner:
         self.purged.extend(instance_ids or [thread_id])
 
     # the run's file space, in memory: {run_id: {path: text}}
-    def put_sources(self, run_id: str, documents: dict[str, str]) -> None:
+    def put_sources(self, session: Session, run_id: str, documents: dict[str, str]) -> None:
         for name, text in documents.items():
             self.files.setdefault(run_id, {})[f"/sources/{name}"] = text
 

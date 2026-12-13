@@ -9,7 +9,8 @@ export type CommentTarget = { target: 'table' | 'chart'; element: HTMLElement; r
 
 type ReportContext = {
   runId: string
-  version?: number // an earlier version: its charts as they were then
+  version?: number // saved snapshot, omitted for a draft
+  live?: boolean
   onComment?: (target: CommentTarget) => void // set while reviewing
 }
 
@@ -72,9 +73,10 @@ const COMPONENTS = { img: Image, table: Table }
 /** A chart inlined (not an <img>), so its per-mark tooltips work. The SVG comes from our own renderer, which escapes
  * every text it puts in. */
 function Chart({ name, caption }: { name: string; caption: string }) {
-  const { runId, version, onComment } = useContext(Ctx)
+  const { runId, version, onComment, live } = useContext(Ctx)
   const svg = useQuery({
     queryKey: ['chart', runId, name, version ?? 'latest'],
+    refetchInterval: live ? 3000 : false,
     queryFn: async () => {
       const query = version != null ? `?version=${version}` : ''
       const res = await fetch(`/api/runs/${runId}/charts/${encodeURIComponent(name)}.svg${query}`)

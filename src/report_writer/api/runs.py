@@ -201,11 +201,11 @@ def start_run(
     """Start a run. Optional files and a note apply to this run only; the definition's own files come along too.
     Files are converted before the run exists, so an unreadable one is refused without leaving a run behind."""
     definition = get_or_404(session, ReportDefinition, definition_id)
-    extra: dict[str, str] = {}
+    extra: list[tuple[str, str]] = []
     for file in files:
         name = (file.filename or "document").strip()
         try:
-            extra[name] = documents.to_markdown(name, file.file.read(documents.MAX_BYTES + 1))
+            extra.append((name, documents.to_markdown(name, file.file.read(documents.MAX_BYTES + 1))))
         except documents.DocumentError as e:
             raise ApiError("unreadable_file", str(e), 422) from e
     run = runs.start_run(
@@ -235,7 +235,7 @@ def answer_run(
     run_id: str, data: AnswerIn, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep
 ) -> RunDetail:
     run = _run(session, run_id, user)
-    runs.answer(session, runner, run, data.answer.strip())
+    runs.answer(session, runner, run, data.answer.strip(), limits(settings))
     return detail(session, run, settings)
 
 
@@ -322,7 +322,11 @@ def chart_svg(run_id: str, name: str, session: SessionDep, user: UserDep, versio
     if spec is None:
         raise ApiError("not_found", f"No chart {name} in this run", 404)
     svg = charts.render(charts.ChartSpec.model_validate(spec))
-    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=5"})
+    return Response(
+        svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "private, max-age=5" if version is not None else "no-store"},
+    )
 
 
 # ---- review: comments, revisions, versions ------------------------------------------------------------------------
@@ -337,8 +341,11 @@ def list_comments(run_id: str, session: SessionDep, user: UserDep) -> list[Comme
 
 
 @router.post("/runs/{run_id}/comments", status_code=201)
-def add_comment(run_id: str, data: CommentIn, session: SessionDep, user: UserDep) -> CommentOut:
+def add_comment(
+    run_id: str, data: CommentIn, session: SessionDep, user: UserDep, version: int | None = None
+) -> CommentOut:
     run = _run(session, run_id, user)
+    runs.lock_version(session, run, version)
     if run.status != "completed":
         raise ApiError("not_finished", "Comments go on a finished report.", 409)
     comment = Comment(**data.model_dump(), run_id=run.id, version=run.version, author=user.id, author_name=user.name)
@@ -348,10 +355,11 @@ def add_comment(run_id: str, data: CommentIn, session: SessionDep, user: UserDep
 
 
 def _open_comment(session: SessionDep, run: Run, comment_id: int) -> Comment:
-    comment = session.get(Comment, comment_id)
+    runs.lock_run(session, run)
+    comment = session.get(Comment, comment_id, populate_existing=True)
     if comment is None or comment.run_id != run.id:
         raise ApiError("not_found", f"Comment {comment_id} not found", 404)
-    if comment.status != "open":
+    if run.status != "completed" or comment.version != run.version or comment.status != "open":
         raise ApiError("sent", "This comment was already sent to the agent.", 409)
     return comment
 
@@ -371,10 +379,17 @@ def delete_comment(run_id: str, comment_id: int, session: SessionDep, user: User
 
 
 @router.post("/runs/{run_id}/revise")
-def revise_run(run_id: str, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep) -> RunDetail:
+def revise_run(
+    run_id: str,
+    session: SessionDep,
+    runner: RunnerDep,
+    settings: SettingsDep,
+    user: UserDep,
+    version: int | None = None,
+) -> RunDetail:
     """Update the report: the open comments go to the agent as the next round of the same conversation."""
     run = _run(session, run_id, user)
-    runs.revise(session, runner, run, limits(settings))
+    runs.revise(session, runner, run, limits(settings), version)
     return detail(session, run, settings)
 
 
