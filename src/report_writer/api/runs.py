@@ -393,6 +393,21 @@ def revise_run(
     return detail(session, run, settings)
 
 
+@router.post("/runs/{run_id}/retry-revision")
+def retry_revision(
+    run_id: str,
+    session: SessionDep,
+    runner: RunnerDep,
+    settings: SettingsDep,
+    user: UserDep,
+    version: int | None = None,
+) -> RunDetail:
+    """A revision that failed or was cancelled: send the same comments again, as a new attempt."""
+    run = _run(session, run_id, user)
+    runs.retry_revision(session, runner, run, limits(settings), version)
+    return detail(session, run, settings)
+
+
 @router.get("/runs/{run_id}/versions")
 def list_versions(run_id: str, session: SessionDep, user: UserDep) -> list[VersionOut]:
     run = _run(session, run_id, user)

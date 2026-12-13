@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddCommentData, AddCommentErrors, AddCommentResponses, AnswerRunData, AnswerRunErrors, AnswerRunResponses, CancelRunData, CancelRunErrors, CancelRunResponses, ChartSvgData, ChartSvgErrors, ChartSvgResponses, CreateDefinitionData, CreateDefinitionErrors, CreateDefinitionResponses, DeleteCommentData, DeleteCommentErrors, DeleteCommentResponses, DeleteDefinitionData, DeleteDefinitionErrors, DeleteDefinitionResponses, DeleteFileData, DeleteFileErrors, DeleteFileResponses, DeleteRunData, DeleteRunErrors, DeleteRunResponses, EditCommentData, EditCommentErrors, EditCommentResponses, GetDefinitionData, GetDefinitionErrors, GetDefinitionResponses, GetRunData, GetRunErrors, GetRunResponses, GetVersionData, GetVersionErrors, GetVersionResponses, HealthData, HealthResponses, InfoData, InfoResponses, KillWorkerData, KillWorkerErrors, KillWorkerResponses, ListCommentsData, ListCommentsErrors, ListCommentsResponses, ListDefinitionsData, ListDefinitionsResponses, ListRunFilesData, ListRunFilesErrors, ListRunFilesResponses, ListRunsData, ListRunsResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MeData, MeResponses, ReadRunFileData, ReadRunFileErrors, ReadRunFileResponses, ReportPdfData, ReportPdfErrors, ReportPdfResponses, ReviseRunData, ReviseRunErrors, ReviseRunResponses, StartRunData, StartRunErrors, StartRunResponses, UpdateDefinitionData, UpdateDefinitionErrors, UpdateDefinitionResponses, UploadFileData, UploadFileErrors, UploadFileResponses } from './types.gen';
+import type { AddCommentData, AddCommentErrors, AddCommentResponses, AnswerRunData, AnswerRunErrors, AnswerRunResponses, CancelRunData, CancelRunErrors, CancelRunResponses, ChartSvgData, ChartSvgErrors, ChartSvgResponses, CreateDefinitionData, CreateDefinitionErrors, CreateDefinitionResponses, DeleteCommentData, DeleteCommentErrors, DeleteCommentResponses, DeleteDefinitionData, DeleteDefinitionErrors, DeleteDefinitionResponses, DeleteFileData, DeleteFileErrors, DeleteFileResponses, DeleteRunData, DeleteRunErrors, DeleteRunResponses, EditCommentData, EditCommentErrors, EditCommentResponses, GetDefinitionData, GetDefinitionErrors, GetDefinitionResponses, GetRunData, GetRunErrors, GetRunResponses, GetVersionData, GetVersionErrors, GetVersionResponses, HealthData, HealthResponses, InfoData, InfoResponses, KillWorkerData, KillWorkerErrors, KillWorkerResponses, ListCommentsData, ListCommentsErrors, ListCommentsResponses, ListDefinitionsData, ListDefinitionsResponses, ListRunFilesData, ListRunFilesErrors, ListRunFilesResponses, ListRunsData, ListRunsResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MeData, MeResponses, ReadRunFileData, ReadRunFileErrors, ReadRunFileResponses, ReportPdfData, ReportPdfErrors, ReportPdfResponses, RetryRevisionData, RetryRevisionErrors, RetryRevisionResponses, ReviseRunData, ReviseRunErrors, ReviseRunResponses, StartRunData, StartRunErrors, StartRunResponses, UpdateDefinitionData, UpdateDefinitionErrors, UpdateDefinitionResponses, UploadFileData, UploadFileErrors, UploadFileResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -222,6 +222,13 @@ export const editComment = <ThrowOnError extends boolean = false>(options: Optio
  * Update the report: the open comments go to the agent as the next round of the same conversation.
  */
 export const reviseRun = <ThrowOnError extends boolean = false>(options: Options<ReviseRunData, ThrowOnError>): RequestResult<ReviseRunResponses, ReviseRunErrors, ThrowOnError> => (options.client ?? client).post<ReviseRunResponses, ReviseRunErrors, ThrowOnError>({ url: '/api/runs/{run_id}/revise', ...options });
+
+/**
+ * Retry Revision
+ *
+ * A revision that failed or was cancelled: send the same comments again, as a new attempt.
+ */
+export const retryRevision = <ThrowOnError extends boolean = false>(options: Options<RetryRevisionData, ThrowOnError>): RequestResult<RetryRevisionResponses, RetryRevisionErrors, ThrowOnError> => (options.client ?? client).post<RetryRevisionResponses, RetryRevisionErrors, ThrowOnError>({ url: '/api/runs/{run_id}/retry-revision', ...options });
 
 /**
  * List Versions

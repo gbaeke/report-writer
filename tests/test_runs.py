@@ -614,3 +614,33 @@ def test_comment_write_overtaken_by_revision(client, runner, run, session_factor
     response = client.request(operation, url, json={"target": "text", "body": "Late"})
     assert response.status_code == 409
     assert [(c["body"], c["status"]) for c in client.get(f"{path}/comments").json()] == [("Original", "sent")]
+
+
+def test_a_failed_revision_can_be_retried(client, runner, run, session_factory):
+    rid, path = run["id"], f"/api/runs/{run['id']}"
+    progress = Progress(session_factory)
+    progress.save_section(rid, 1, "Market", "Charging grew fast.")
+    progress.save_report(rid, "EV", "- Growing")
+    runner.states[rid] = RunState("completed")
+    client.get(path)
+    comment = client.post(
+        f"{path}/comments", json={"section": 1, "target": "text", "quote": "fast", "body": "How fast?"}
+    )
+    assert client.post(f"{path}/retry-revision").status_code == 409  # nothing failed
+    client.post(f"{path}/revise")
+    runner.states[f"{rid}-r2"] = RunState("failed", "Stopped by the watchdog")
+    assert client.get(path).json()["status"] == "failed"
+
+    detail = client.post(f"{path}/retry-revision", params={"version": 2}).json()
+    assert (detail["status"], detail["version"]) == ("queued", 2)
+    message = runner.started[f"{rid}-r2-a2"]  # a new attempt of the same round
+    assert "previous attempt at version 2 stopped" in message and "Stopped by the watchdog" in message
+    assert f"[#{comment.json()['id']}]" in message
+    assert [c["status"] for c in client.get(f"{path}/comments").json()] == ["sent"]
+
+    progress.save_section(rid, 1, "Market", "Charging grew 18%.")
+    runner.states[f"{rid}-r2-a2"] = RunState("completed")
+    assert client.get(path).json()["status"] == "completed"
+    assert "18%" in client.get(f"{path}/versions/2").json()["report"]
+    assert client.delete(path).status_code == 204
+    assert runner.purged == [rid, f"{rid}-r2", f"{rid}-r2-a2"]  # every attempt's instance

@@ -15,7 +15,9 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -98,6 +100,8 @@ class Run(Base):
     # revisions: each round is its own Durable Task instance on the same LangGraph thread (the run id)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # the round being written or shown
     instance_id: Mapped[str | None] = mapped_column(String(80))  # this round's instance; empty: the run id
+    # every instance handed to the scheduler (rounds and retried attempts), so deleting the run purges them all
+    instance_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     pending_input: Mapped[str | None] = mapped_column(Text)  # the message to send when submitted; empty: the brief
     report_header: Mapped[str | None] = mapped_column(Text)  # title and summary, independent of section revisions
     report: Mapped[str | None] = mapped_column(Text)

@@ -12,6 +12,7 @@ import {
   listCommentsQueryKey,
   listRunsQueryKey,
   listVersionsOptions,
+  retryRevisionMutation,
   reviseRunMutation,
 } from '@/client/@tanstack/react-query.gen'
 import type { CommentIn, CommentOut, RunDetail } from '@/client/types.gen'
@@ -51,6 +52,16 @@ export function Review({ run }: { run: RunDetail }) {
   const add = useMutation({ ...addCommentMutation(), onSuccess: () => void refresh(), onError })
   const revise = useMutation({
     ...reviseRunMutation(),
+    onSuccess: () => {
+      void refresh()
+      void qc.invalidateQueries({ queryKey: listRunsQueryKey() })
+      void qc.invalidateQueries({ queryKey: getRunQueryKey(path) })
+    },
+    onError,
+  })
+
+  const retry = useMutation({
+    ...retryRevisionMutation(),
     onSuccess: () => {
       void refresh()
       void qc.invalidateQueries({ queryKey: listRunsQueryKey() })
@@ -136,10 +147,22 @@ export function Review({ run }: { run: RunDetail }) {
           )}
         </div>
         {!completed && (
-          <p className="text-sm text-fg-muted">
-            Showing saved version {version}. Version {run.version} was{' '}
-            {run.status === 'failed' ? 'unsuccessful' : 'cancelled'}.
-          </p>
+          <div className="flex flex-wrap items-center gap-3 rounded bg-muted px-3 py-2 text-sm">
+            <span className="flex-1">
+              Showing saved version {version}. Version {run.version} was{' '}
+              {run.status === 'failed' ? 'unsuccessful' : 'cancelled'}.
+            </span>
+            {run.version > 1 && (
+              <button
+                className="btn-primary px-3 py-1"
+                disabled={retry.isPending}
+                onClick={() => retry.mutate({ ...path, query: { version: run.version } })}
+                title="Send the same comments to the agent again, as a new attempt"
+              >
+                <RefreshCw className="size-4" /> Try the revision again
+              </button>
+            )}
+          </div>
         )}
         {completed && !latest && (
           <p className="rounded bg-muted px-3 py-2 text-sm">

@@ -163,9 +163,9 @@ def instance(run: Run) -> str:
 
 
 def instances(run: Run) -> list[str]:
-    """Only the current round may still be unsubmitted. Earlier rounds always have history."""
-    last = run.version if run.submitted_at else run.version - 1
-    return [run.id if v == 1 else f"{run.id}-r{v}" for v in range(1, last + 1)]
+    """Every instance this run handed to the scheduler: each round, and each retried attempt of one. A submitted run
+    that recorded none (started outside admission) has at least its current one."""
+    return list(run.instance_ids or ([instance(run)] if run.submitted_at else []))
 
 
 def submit(runner: Runner, run: Run) -> None:
@@ -198,6 +198,8 @@ def admit(session: Session, runner: Runner, limits: Limits) -> None:
                     run.status = "running"  # reserve capacity before sending the answer
                 else:
                     run.submitted_at = datetime.now(UTC)
+                    if instance(run) not in (run.instance_ids or []):
+                        run.instance_ids = [*(run.instance_ids or []), instance(run)]  # a new list: JSON change
                 picked.append((run, resume))
     session.commit()  # release the admission lock before any scheduler calls
     for run, resume in picked:
@@ -489,6 +491,37 @@ def revise(session: Session, runner: Runner, run: Run, limits: Limits, version: 
     run.status, run.submitted_at, run.finished_at, run.error = "queued", None, None, None
     run.question = run.question_id = None
     add_event(session, run, "status", f"Revision requested: version {run.version}, {len(comments)} comment(s)")
+    session.commit()
+    admit(session, runner, limits)
+
+
+def retry_revision(session: Session, runner: Runner, run: Run, limits: Limits, version: int | None = None) -> None:
+    """Try a failed or cancelled revision again: the same comments, as a new attempt of the same round, on the same
+    conversation. The agent sees what its earlier attempt did, and is told to check it."""
+    lock_version(session, run, version)
+    if run.status not in ("failed", "cancelled") or run.version < 2:
+        raise ApiError("not_retryable", "Only a revision that failed or was cancelled can be tried again.", 409)
+    comments = list(
+        session.scalars(
+            select(Comment).where(Comment.run_id == run.id, Comment.version == run.version - 1).order_by(Comment.id)
+        )
+    )
+    if not comments:
+        raise ApiError("no_comments", "This revision has no comments to send again.", 409)
+    titles = dict(session.execute(select(RunSection.index, RunSection.title).where(RunSection.run_id == run.id)).all())
+    reason = run.error or "it was cancelled"
+    message = (
+        f"Your previous attempt at version {run.version} stopped before it finished ({reason}). Do the revision again. "
+        "Sections and charts you already saved in that attempt are kept: check them against the comments instead of "
+        "starting over, and finish with save_report.\n\n" + revision_brief(run.version - 1, comments, titles)
+    )
+    for comment in comments:
+        comment.status = "sent"
+    attempt = sum(1 for i in instances(run) if i.startswith(f"{run.id}-r{run.version}")) + 1
+    run.instance_id, run.pending_input = f"{run.id}-r{run.version}-a{attempt}", message
+    run.status, run.submitted_at, run.finished_at, run.error = "queued", None, None, None
+    run.question = run.question_id = run.pending_answer = None
+    add_event(session, run, "status", f"Revision retried: version {run.version}, attempt {attempt}")
     session.commit()
     admit(session, runner, limits)
 

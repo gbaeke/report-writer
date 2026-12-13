@@ -1387,6 +1387,41 @@ export type ReviseRunResponses = {
 
 export type ReviseRunResponse = ReviseRunResponses[keyof ReviseRunResponses];
 
+export type RetryRevisionData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: {
+        /**
+         * Version
+         */
+        version?: number | null;
+    };
+    url: '/api/runs/{run_id}/retry-revision';
+};
+
+export type RetryRevisionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryRevisionError = RetryRevisionErrors[keyof RetryRevisionErrors];
+
+export type RetryRevisionResponses = {
+    /**
+     * Successful Response
+     */
+    200: RunDetail;
+};
+
+export type RetryRevisionResponse = RetryRevisionResponses[keyof RetryRevisionResponses];
+
 export type ListVersionsData = {
     body?: never;
     path: {

@@ -37,6 +37,10 @@ How things actually work under the hood, where that isn't what you'd guess from 
   conversation: it still knows its sources, notes and reasoning. `runs.instance` is the current round's instance
   (status, answers, cancel follow it); deleting a run purges every round's instance. The message for a round waits
   in `runs.pending_input` until admission submits it.
+- **A failed or cancelled revision can be tried again** ("Try the revision again"): the same comments go out as a new
+  attempt of the same round, instance `run-x-r2-a2`, on the same thread; the agent is told its earlier attempt
+  stopped and to check what it already saved. Every instance a run hands to the scheduler is recorded in
+  `runs.instance_ids`, so deleting the run purges each round and each attempt.
 - **Comments are anchored to rendered text, not Markdown.** A text comment stores the quote plus ~40 characters
   before and after; the page finds the best-matching occurrence again and marks it with the CSS Custom Highlight API,
   so the rendered DOM is never changed. Tables are numbered in order in the report, charts go by name. Comments

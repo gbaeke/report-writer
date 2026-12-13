@@ -3,8 +3,8 @@
 import { type DefaultError, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { addComment, answerRun, cancelRun, chartSvg, createDefinition, deleteComment, deleteDefinition, deleteFile, deleteRun, editComment, getDefinition, getRun, getVersion, health, info, killWorker, listComments, listDefinitions, listRunFiles, listRuns, listVersions, me, type Options, readRunFile, reportPdf, reviseRun, startRun, updateDefinition, uploadFile } from '../sdk.gen';
-import type { AddCommentData, AddCommentError, AddCommentResponse, AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, ChartSvgData, ChartSvgError, ChartSvgResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteCommentData, DeleteCommentError, DeleteCommentResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, EditCommentData, EditCommentError, EditCommentResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, GetVersionData, GetVersionError, GetVersionResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListCommentsData, ListCommentsError, ListCommentsResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, ReviseRunData, ReviseRunError, ReviseRunResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
+import { addComment, answerRun, cancelRun, chartSvg, createDefinition, deleteComment, deleteDefinition, deleteFile, deleteRun, editComment, getDefinition, getRun, getVersion, health, info, killWorker, listComments, listDefinitions, listRunFiles, listRuns, listVersions, me, type Options, readRunFile, reportPdf, retryRevision, reviseRun, startRun, updateDefinition, uploadFile } from '../sdk.gen';
+import type { AddCommentData, AddCommentError, AddCommentResponse, AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, ChartSvgData, ChartSvgError, ChartSvgResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteCommentData, DeleteCommentError, DeleteCommentResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, EditCommentData, EditCommentError, EditCommentResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, GetVersionData, GetVersionError, GetVersionResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListCommentsData, ListCommentsError, ListCommentsResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, RetryRevisionData, RetryRevisionError, RetryRevisionResponse, ReviseRunData, ReviseRunError, ReviseRunResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -507,6 +507,25 @@ export const reviseRunMutation = (options?: Partial<Options<ReviseRunData>>): Us
     const mutationOptions: UseMutationOptions<ReviseRunResponse, ReviseRunError, Options<ReviseRunData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await reviseRun({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Retry Revision
+ *
+ * A revision that failed or was cancelled: send the same comments again, as a new attempt.
+ */
+export const retryRevisionMutation = (options?: Partial<Options<RetryRevisionData>>): UseMutationOptions<RetryRevisionResponse, RetryRevisionError, Options<RetryRevisionData>> => {
+    const mutationOptions: UseMutationOptions<RetryRevisionResponse, RetryRevisionError, Options<RetryRevisionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await retryRevision({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
