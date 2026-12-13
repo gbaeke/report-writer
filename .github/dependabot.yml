@@ -31,3 +31,8 @@ updates:
   - package-ecosystem: docker-compose  # the DTS emulator and PostgreSQL in compose.yaml (CI's services: keep in step)
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      # PostgreSQL majors move by hand, together: compose.yaml, CI and Azure (where 19 is still preview, 2026-12). A new
+      # major starts with an empty data folder in the pgdata volume: dump and restore the local data first.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
