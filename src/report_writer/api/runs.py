@@ -1,5 +1,5 @@
 """Runs: start one from a definition, list them, follow one, answer its question, cancel, delete, and (demo) kill
-the worker it runs on. Status comes from the scheduler on every read (runs.refresh).
+the worker it runs on. Status comes from the scheduler in the background and on detail reads (runs.refresh).
 
 Access: a run belongs to the user who started it. Users see and act on their own runs only (someone else's run is a
 404, so its existence isn't revealed); admins (the Reports.Admin app role) see every run. Sign-in off: everything."""
@@ -133,14 +133,11 @@ def start_run(
 
 
 @router.get("/runs")
-def list_runs(session: SessionDep, runner: RunnerDep, user: UserDep) -> list[RunSummary]:
+def list_runs(session: SessionDep, user: UserDep) -> list[RunSummary]:
     query = select(Run).order_by(Run.created_at.desc())
     if not user.is_admin:
         query = query.where(Run.owner == user.id)
-    rows = list(session.scalars(query))
-    for run in rows:
-        runs.refresh(session, runner, run)
-    return [RunSummary.model_validate(r) for r in rows]
+    return [RunSummary.model_validate(r) for r in session.scalars(query)]
 
 
 @router.get("/runs/{run_id}")
@@ -167,8 +164,9 @@ def cancel_run(run_id: str, session: SessionDep, runner: RunnerDep, settings: Se
 
 
 @router.delete("/runs/{run_id}", status_code=204)
-def delete_run(run_id: str, session: SessionDep, runner: RunnerDep, user: UserDep) -> None:
-    runs.delete(session, runner, _run(session, run_id, user))
+def delete_run(run_id: str, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep) -> None:
+    stuck_after = settings.stall_after_seconds if user.is_admin else None
+    runs.delete(session, runner, _run(session, run_id, user), stuck_after=stuck_after)
 
 
 @router.post("/runs/{run_id}/kill-worker")

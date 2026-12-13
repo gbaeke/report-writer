@@ -33,6 +33,7 @@ class FakeRunner:
 
     def cancel(self, run_id: str) -> None:
         self.cancelled.append(run_id)
+        self.states[run_id] = RunState("cancelled")
 
     def delete(self, run_id: str) -> None:
         self.deleted.append(run_id)

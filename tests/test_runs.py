@@ -5,8 +5,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import create_engine, update
 
+from report_writer import runs
+from report_writer.api.errors import ApiError
 from report_writer.durable import RunState
-from report_writer.models import RunEvent
+from report_writer.models import Run, RunEvent, RunSection
+from report_writer.progress import Progress
 from report_writer.runs import brief
 
 DEFINITION = {
@@ -143,3 +146,108 @@ def test_brief_without_sections_or_questions():
     assert "decide the outline yourself" in text
     assert "Questions to the user: not allowed." in text
     assert "Length: about" in text and "None" not in text
+
+
+def test_two_requests_with_the_same_question_resume_only_once(client, runner, run, session_factory):
+    rid = run["id"]
+    runner.states[rid] = RunState("running", question_id="q1", question="Where?")
+    client.get(f"/api/runs/{rid}")
+    with session_factory() as first, session_factory() as second:
+        a, b = first.get_one(Run, rid), second.get_one(Run, rid)
+        runs.answer(first, runner, a, "A")
+        with pytest.raises(ApiError) as err:
+            runs.answer(second, runner, b, "B")
+        assert err.value.status == 409
+    assert runner.answers == [(rid, "q1", "A")]
+
+
+def test_completion_reads_latest_report_and_revised_sections(client, runner, run, session_factory, monkeypatch):
+    rid = run["id"]
+    progress = Progress(session_factory)
+    progress.save_section(rid, 1, "First", "old")
+    with session_factory() as s:
+        original = s.get_one(RunSection, (rid, 1)).updated_at
+
+    def complete(run_id):
+        # The API has already loaded the run when the worker commits its last writes.
+        progress.save_report(run_id, "Report", "Summary")
+        progress.save_section(run_id, 2, "Second", "added")
+        progress.save_section(run_id, 1, "First", "revised")
+        return RunState("completed")
+
+    monkeypatch.setattr(runner, "state", complete)
+    detail = client.get(f"/api/runs/{rid}").json()
+    assert detail["status"] == "completed"
+    assert detail["report"].splitlines() == [
+        "# Report",
+        "",
+        "## Executive summary",
+        "",
+        "Summary",
+        "",
+        "## 1. First",
+        "",
+        "revised",
+        "",
+        "## 2. Second",
+        "",
+        "added",
+    ]
+    assert datetime.fromisoformat(detail["sections"][0]["updated_at"]) > original
+    assert all(e["kind"] != "warning" for e in detail["events"])
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "completed", "failed"])
+def test_cancellation_waits_for_scheduler(client, runner, run, monkeypatch, outcome):
+    rid = run["id"]
+    path = f"/api/runs/{rid}"
+    monkeypatch.setattr(runner, "cancel", runner.cancelled.append)
+    assert client.post(f"{path}/cancel").json()["status"] == "cancelling"
+    runner.states[rid] = RunState("running", question_id="late", question="Still there?")
+    assert client.get(path).json()["status"] == "cancelling"
+    assert client.delete(path).status_code == 409
+    assert not runner.deleted
+    runner.states[rid] = RunState(outcome)
+    assert client.get(path).json()["status"] == outcome
+
+
+def test_reconcile_interrupted_start_without_list_polling(client, runner, run, session_factory, monkeypatch):
+    rid = run["id"]
+    task = runner.started.pop(rid)
+    runner.states[rid] = RunState("missing")
+    runs.reconcile(session_factory, runner)
+    assert not runner.started
+    with session_factory.begin() as s:
+        s.get_one(Run, rid).created_at -= timedelta(minutes=1)
+    runs.reconcile(session_factory, runner)
+    assert runner.started == {rid: task}
+    monkeypatch.setattr(runner, "state", lambda _: pytest.fail("unexpected scheduler call"))
+    assert client.get("/api/runs").json()[0]["status"] == "running"
+
+
+def test_stale_poll_cannot_reopen_cancelled_run(client, runner, run, session_factory):
+    rid = run["id"]
+    with session_factory() as s:
+        stale = s.get_one(Run, rid)
+        client.post(f"/api/runs/{rid}/cancel")
+        runner.states[rid] = RunState("running", question_id="q1", question="Where?")
+        runs.refresh(s, runner, stale)
+        assert stale.status == "cancelled"
+
+
+def test_admin_can_delete_a_cancel_the_scheduler_never_confirms(client, runner, run, session_factory, monkeypatch):
+    rid = run["id"]
+    path = f"/api/runs/{rid}"
+    monkeypatch.setattr(runner, "cancel", runner.cancelled.append)  # the instance hangs: no "cancelled" ever
+    client.post(f"{path}/cancel")
+    assert client.delete(path).status_code == 409  # not stuck yet: wait for the scheduler
+    with session_factory.begin() as s:
+        s.execute(update(RunEvent).where(RunEvent.run_id == rid).values(at=datetime.now(UTC) - timedelta(hours=1)))
+    assert client.get(path).json()["stalled"] is True
+
+    def hung(_):
+        raise RuntimeError("cannot purge a running instance")
+
+    monkeypatch.setattr(runner, "delete", hung)
+    assert client.delete(path).status_code == 204
+    assert client.get(path).status_code == 404

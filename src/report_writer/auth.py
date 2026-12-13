@@ -83,7 +83,11 @@ class MsalEntra:
         return flow.pop("auth_uri"), flow
 
     def finish(self, flow: dict[str, Any], params: dict[str, str]) -> dict[str, Any]:
-        result = self._app().acquire_token_by_auth_code_flow(flow, params)  # checks state, then the ID token
+        try:
+            result = self._app().acquire_token_by_auth_code_flow(flow, params)
+        except ValueError as exc:
+            # MSAL raises on invalid state and nonce. Keep the actual values out of the response.
+            raise AuthError("Invalid sign-in response. Please sign in again.") from exc
         if "error" in result:
             raise AuthError(str(result.get("error_description") or result["error"]))
         return result["id_token_claims"]

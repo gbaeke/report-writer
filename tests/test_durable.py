@@ -18,6 +18,7 @@ from durabletask.azuremanaged.worker import DurableTaskSchedulerWorker
 from langchain_core.messages import AIMessage
 from sqlalchemy import select
 
+from report_writer import runs
 from report_writer.agent import build_agent
 from report_writer.durable import DurableRunner, RunState, checkpoint_pool, dts_options, make_checkpointer, register
 from report_writer.models import Run, RunEvent, RunSection
@@ -49,7 +50,8 @@ def wait_for(get: Callable[[], RunState], done: Callable[[RunState], bool], time
         time.sleep(0.5)
 
 
-def test_question_answer_and_completion(settings, session_factory):
+@pytest.mark.parametrize("cancel", [False, True], ids=["answer", "cancel"])
+def test_waiting_run(settings, session_factory, cancel):
     settings = settings.model_copy(update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test"})
     progress = Progress(session_factory, "e2e-worker")
     model = scripted(
@@ -80,6 +82,21 @@ def test_question_answer_and_completion(settings, session_factory):
         assert (state.status, state.question) == ("running", "Which region?"), state.error
 
         assert state.question_id is not None
+        if cancel:
+            with session_factory() as s:
+                run = s.get_one(Run, run_id)
+                runs.refresh(s, runner, run)
+                assert run.status == "waiting"
+                runs.cancel(s, runner, run)
+                assert run.status in {"cancelling", "cancelled"}
+                state = wait_for(lambda: runner.state(run_id), lambda st: st.status != "running")
+                assert state.status == "cancelled"
+                runs.refresh(s, runner, run)
+                assert run.status == "cancelled"
+                runs.delete(s, runner, run)
+            assert runner.state(run_id).status == "missing"
+            return
+
         runner.answer(run_id, state.question_id, "Flanders")
         state = wait_for(lambda: runner.state(run_id), lambda st: st.status != "running")
         assert state.status == "completed", state.error

@@ -8,7 +8,7 @@ import os
 import socket
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -29,22 +29,33 @@ class Progress:
             s.add(RunEvent(run_id=run_id, kind=kind, message=message, worker=self.worker, data=data))
             s.commit()
 
+    @staticmethod
+    def _assemble(s: Session, run: Run) -> int:
+        """Both tools lock the parent first, so even parallel tool calls produce one consistent snapshot."""
+        sections = s.scalars(select(RunSection).where(RunSection.run_id == run.id).order_by(RunSection.index))
+        parts = [run.report_header or ""]
+        parts.extend(f"## {sec.index}. {sec.title}\n\n{sec.markdown.strip()}" for sec in sections)
+        run.report = "\n\n".join(parts) + "\n"
+        return len(parts) - 1
+
     def save_section(self, run_id: str, index: int, title: str, markdown: str) -> None:
         values = {"title": title, "markdown": markdown, "worker": self.worker}
         stmt = insert(RunSection).values(run_id=run_id, index=index, **values)
-        with self.session_factory() as s:
-            s.execute(stmt.on_conflict_do_update(index_elements=["run_id", "index"], set_=values))
-            s.commit()
+        with self.session_factory.begin() as s:
+            run = s.get_one(Run, run_id, with_for_update=True)
+            s.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["run_id", "index"], set_={**values, "updated_at": func.clock_timestamp()}
+                )
+            )
+            if run.report_header is not None:
+                self._assemble(s, run)
 
     def save_report(self, run_id: str, title: str, summary: str) -> int:
-        """Assemble the report from the saved sections. Returns how many sections it has."""
-        with self.session_factory() as s:
-            sections = s.scalars(select(RunSection).where(RunSection.run_id == run_id).order_by(RunSection.index))
-            parts = [f"# {title}", "## Executive summary", summary.strip()]
-            parts += [f"## {sec.index}. {sec.title}\n\n{sec.markdown.strip()}" for sec in sections]
-            s.execute(update(Run).where(Run.id == run_id).values(report="\n\n".join(parts) + "\n"))
-            s.commit()
-            return len(parts) - 3
+        with self.session_factory.begin() as s:
+            run = s.get_one(Run, run_id, with_for_update=True)
+            run.report_header = f"# {title}\n\n## Executive summary\n\n{summary.strip()}"
+            return self._assemble(s, run)
 
     def allows_questions(self, run_id: str) -> bool:
         with self.session_factory() as s:

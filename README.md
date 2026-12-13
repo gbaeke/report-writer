@@ -76,7 +76,13 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
   plan) is in PostgreSQL, never in the scheduler's payloads.
 - The agent is a deep agent **without sub-agents**, limited to its own tools: `write_todos` (the plan),
   `research` (a demo stub), `save_section`, `save_report`, `ask_user` (a LangGraph interrupt).
-- The API asks the scheduler for a run's status when you look at it; the workers write the timeline.
+- The API refreshes active runs in the background, pausing three seconds between sweeps. The list reads PostgreSQL
+  directly. Opening a run also checks its scheduler status immediately.
+- If the API stops between saving a queued run and submitting it, it retries with the same instance ID after 30
+  seconds when the scheduler has no record and no worker has logged progress.
+- While cancellation is pending, the UI shows “Cancelling” and keeps deletion disabled. The scheduler determines
+  the final outcome, including when completion wins a race with cancellation.
+- The worker saves the report title and summary separately so a later section revision updates the download too.
 
 Why it is built this way (and what failed with the alternatives) is measured in the spike:
 `~/Projects/durable-report-writer/FINDINGS.md`.
@@ -105,8 +111,8 @@ Not done yet, on purpose (local demo first):
   `PUBLIC_URL`, and replace the client secret with a managed identity as federated credential (no secret to rotate).
   To have someone lose access before their session ends (8 h), shorten `SESSION_HOURS` or add a server-side session
   store with revocation. Manage admins with a group assigned to the role rather than single users.
-- **Status in the background**: today the API refreshes a run's status from the scheduler when it is read. With many
-  runs, move that to a small loop (or the worker) and let the API read the database only.
+- **Scaling** each API replica currently runs a status sweep. For large deployments, share that work across replicas
+  or elect a single poller.
 - **Cleanup**: finished runs keep their DTS history and checkpoints until deleted. Add a job that deletes old runs
   (`DELETE /api/runs/{id}` already purges both).
 - **Real research**: `research` is a stub; connect a real source (web search, Azure AI Search, an MCP server).

@@ -28,7 +28,7 @@ class Settings(BaseSettings):
 
     worker_name: str = ""  # shown in the run timeline; empty = <hostname>:<pid>
     demo_mode: bool = False  # shows the "kill worker" button: a worker exits in the middle of a run
-    stall_after_seconds: int = 600  # a running run without any event for this long is shown as stalled
+    stall_after_seconds: int = 600  # an active run without any event for this long is shown as stalled
 
     # Sign-in with Entra ID: on when ENTRA_CLIENT_ID is set (scripts/entra-setup.sh fills these in .env)
     entra_tenant_id: str = ""

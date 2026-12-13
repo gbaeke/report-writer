@@ -7,6 +7,7 @@ const styles: Record<string, { label: string; className: string; icon: typeof Cl
   waiting: { label: 'Needs your answer', className: 'text-warn bg-warn/10', icon: CircleHelp },
   completed: { label: 'Completed', className: 'text-ok bg-ok/10', icon: CircleCheck },
   failed: { label: 'Failed', className: 'text-danger bg-danger/10', icon: CircleAlert },
+  cancelling: { label: 'Cancelling…', className: 'text-fg-muted bg-muted', icon: Clock },
   cancelled: { label: 'Cancelled', className: 'text-fg-muted bg-muted', icon: CircleSlash },
 }
 

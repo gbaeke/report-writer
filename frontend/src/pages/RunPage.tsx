@@ -63,7 +63,10 @@ export function RunPage() {
   if (run.isPending) return <p className="text-fg-muted">Loading…</p>
   if (run.isError) return <p className="text-danger">{errorMessage(run.error)}</p>
   const r = run.data
-  const active = !TERMINAL.has(r.status)
+  const finished = TERMINAL.has(r.status)
+  const active = !finished && r.status !== 'cancelling'
+  // an admin may delete a cancel the scheduler never confirmed (a hung instance can't be terminated)
+  const stuckCancel = r.status === 'cancelling' && r.stalled && me?.user.is_admin === true
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
@@ -95,7 +98,7 @@ export function RunPage() {
             Cancel
           </button>
         )}
-        {!active && (
+        {(finished || stuckCancel) && (
           <button className="btn-danger" onClick={() => remove.mutate(path)} disabled={remove.isPending}>
             <Trash2 className="size-4" /> Delete
           </button>
@@ -110,8 +113,9 @@ export function RunPage() {
       )}
       {r.stalled && (
         <Banner tone="warn" icon={TriangleAlert} title="No progress for a while">
-          The run is still marked as running, but nothing has happened for some time. A step may be stuck: check the
-          workers and the Durable Task dashboard.
+          {r.status === 'cancelling'
+            ? 'The scheduler has not confirmed the cancel. The instance may be stuck: check the Durable Task dashboard. An admin can delete the run.'
+            : 'The run is still marked as running, but nothing has happened for some time. A step may be stuck: check the workers and the Durable Task dashboard.'}
         </Banner>
       )}
 

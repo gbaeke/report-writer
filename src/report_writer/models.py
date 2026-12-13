@@ -55,11 +55,12 @@ class Run(Base):
     title: Mapped[str] = mapped_column(String(300))
     owner: Mapped[str] = mapped_column(String(200), default="demo", index=True)  # Entra object id (oid), or "demo"
     owner_name: Mapped[str] = mapped_column(String(200), default="", server_default="")  # shown to admins
-    # queued, running, waiting (a question for the user), completed, failed, cancelled
+    # queued, running, waiting, cancelling, completed, failed, cancelled
     status: Mapped[str] = mapped_column(String(20), default="queued")
     error: Mapped[str | None] = mapped_column(Text)
     question: Mapped[str | None] = mapped_column(Text)
     question_id: Mapped[str | None] = mapped_column(String(200))
+    report_header: Mapped[str | None] = mapped_column(Text)  # title and summary, independent of section revisions
     report: Mapped[str | None] = mapped_column(Text)
     crash_requested: Mapped[bool] = mapped_column(Boolean, default=False)  # demo mode: a worker exits on its next step
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

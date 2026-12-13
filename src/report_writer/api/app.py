@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ from ..config import Settings, get_settings
 from ..db import make_engine, run_migrations
 from ..durable import Runner
 from ..middleware import RequestContext
+from ..runs import follow_runs
 from . import definitions, runs
 from .errors import ApiError, install_handlers
 
@@ -34,13 +36,20 @@ def create_app(
         engine = make_engine(settings)
         app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
         close = None
+        stop = asyncio.Event()
+        monitor = None
         if runner is None:
             app.state.runner, close = _durable_runner(settings, app.state.session_factory)
         else:
             app.state.runner = runner
         try:
+            if runner is None:
+                monitor = asyncio.create_task(follow_runs(app.state.session_factory, app.state.runner, stop))
             yield
         finally:
+            if monitor:
+                stop.set()
+                await monitor
             if close:
                 close()
             engine.dispose()

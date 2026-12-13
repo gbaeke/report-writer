@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from report_writer.api.app import create_app
-from report_writer.auth import AuthError, _fernet, session_for
+from report_writer.auth import AuthError, MsalEntra, _fernet, session_for
 
 TENANT = "tenant-1"
 ALICE = {"oid": "oid-alice", "tid": TENANT, "name": "Alice", "preferred_username": "alice@example.com"}
@@ -204,3 +204,19 @@ def test_sign_out_ends_both_sessions(app_client, auth_settings):
 def test_sign_in_off_is_one_demo_user_who_sees_everything(client):
     assert client.get("/api/me").json()["user"]["is_admin"] is True
     assert client.get("/api/me").json()["auth_enabled"] is False
+
+
+def test_msal_state_mismatch_returns_safe_error(app_client, auth_settings, entra, monkeypatch):
+    app_client.get("/auth/login", follow_redirects=False)
+
+    class InvalidFlow:
+        def acquire_token_by_auth_code_flow(self, flow, params):
+            raise ValueError("state mismatch: private-state")
+
+    provider = MsalEntra(auth_settings)
+    monkeypatch.setattr(provider, "_app", InvalidFlow)
+    monkeypatch.setattr(entra, "finish", provider.finish)
+    response = app_client.get("/auth/callback?code=c&state=other", follow_redirects=False)
+    assert response.status_code == 400
+    assert "private-state" not in response.text
+    assert app_client.get("/api/me").status_code == 401
