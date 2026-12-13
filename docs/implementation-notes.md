@@ -1,0 +1,66 @@
+# Implementation notes: the less obvious parts
+
+How things actually work under the hood, where that isn't what you'd guess from the UI.
+
+## Identity and state
+
+- **One id for everything.** A run's id (`run-…`) is also the Durable Task instance id, the LangGraph thread id and
+  the namespace of its files. One id finds a run in the app, the DTS dashboard, the checkpoints and the store.
+- **The app's `runs` table is a projection.** The scheduler is the truth for status. The API copies its status in:
+  a background sweep every 3 seconds, plus an immediate check when a run is opened. The list only reads PostgreSQL.
+- **The agent's state is in PostgreSQL, not in DTS.** The integration gets the `PostgresSaver`, so scheduler
+  payloads stay small. deepagents stores `messages` as deltas, so the latest checkpoint row doesn't contain the
+  conversation: read it through the graph (`graph.get_state(...)`), not from `channel_values`.
+- **The timeline bypasses the scheduler.** Workers write events, sections and the report straight into the app's
+  tables (`progress.py`). "Continued on worker-2" isn't reported by anyone: the UI infers it from the worker names
+  on consecutive events.
+
+## Files: rows, not folders
+
+- **`/sources/` and `/notes/` are not directories.** deepagents' file tools (`ls`, `read_file`, `write_file`, …) go
+  through a backend; ours is LangGraph's PostgresStore. A file is one row: namespace `("runs", <run id>)`, key = the
+  path, value = the text. A "folder" is a key prefix. Nothing is on disk, so the workers need no shared volume.
+- **`/sources/` is read-only, enforced in code**: `files.RunFiles` refuses writes there and tells the agent to
+  use `/notes/`. The API fills it with `upload_files`, which bypasses that check.
+- **Alternative on Azure: real folders.** deepagents' `FilesystemBackend` on an Azure Files share mounted into the
+  workers (Container Apps can mount SMB shares with the environment's managed identity, in preview; locally a
+  shared Docker volume). Worth it once the agent produces binary files (docx, xlsx, charts) or other tools must
+  read the files. Costs: a second storage system, SMB latency on every call, a volume to manage. Not done yet.
+- **Uploads are converted once.** markitdown runs at upload; the original bytes and the Markdown both sit in
+  `source_files`. A run copies the Markdown into its own namespace at start, so later changes never reach it.
+
+## Durable execution
+
+- **Every model call and every tool call is a separate scheduler activity.** That's why a run hops between workers
+  without a crash: whichever worker asks first gets the next step. A crash redoes only the step that was cut off.
+- **`ask_user` is a LangGraph `interrupt()`.** The orchestration waits for an external event `resume:<id>`, with no
+  timeout and no worker busy. On resume the tool runs again from the top and `interrupt()` returns the answer, so
+  nothing before it may have side effects.
+- **create_deep_agent always adds tools** (`task`, and the file tools without a file space). `RunMiddleware` hides
+  everything not on the allowlist from the model and refuses calls to them, so a sub-agent can never start.
+- **The demo crash is a flag in the database.** "Kill worker" sets `crash_requested`; the next step on any worker
+  takes the flag atomically and calls `os._exit(137)`, so the takeover is real.
+- **Section revisions reach the report.** Sections and the report header (title, summary) are stored separately;
+  saving either reassembles the report under a row lock.
+
+## Capacity and failures
+
+- **The queue is in the app, not in DTS.** A run over `MAX_ACTIVE_RUNS` waits as "queued" with
+  `submitted_at = NULL`; the scheduler never sees it. A PostgreSQL advisory lock keeps two API replicas from
+  admitting the same slot.
+- **Throttling is spotted below LangChain.** An httpx response hook on the model's HTTP client sees every 429
+  before the OpenAI client retries it. It finds the run id from LangGraph's config context, so the hook needs no
+  arguments from the agent.
+- **agentgateway 1.5.0's 429 has no `Retry-After`**, so the OpenAI client's own backoff applies (about a minute
+  over 10 retries).
+
+## Output and sign-in
+
+- **The PDF is never stored.** It's rendered on request from the report's Markdown (markdown-it, then WeasyPrint),
+  so it always matches the latest text.
+- **No tokens are kept.** Sign-in reads the ID token once, puts user id, name and role in an encrypted cookie and
+  drops the token. A role change or removal takes effect when the session ends (at most 8 hours).
+- **LangGraph's `checkpoint*` and `store*` tables are created by LangGraph** at startup, under an advisory lock, and
+  excluded from Alembic (`migrations/env.py`).
+- **Deleting a run clears four places**: the scheduler's history, the checkpoints, the run's files in the store,
+  and the app's rows.

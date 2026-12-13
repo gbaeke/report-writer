@@ -92,7 +92,8 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
 
 Why it is built this way (and what failed with the alternatives) is measured in the spike:
 `~/Projects/durable-report-writer/FINDINGS.md`. Which failures are handled, which are still open, and the fixes in
-order: [docs/reliability.md](docs/reliability.md).
+order: [docs/reliability.md](docs/reliability.md). The less obvious parts of how it works:
+[docs/implementation-notes.md](docs/implementation-notes.md).
 
 ## Develop
 
