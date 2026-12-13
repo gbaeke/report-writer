@@ -81,14 +81,14 @@ export function RunPage() {
       </Link>
 
       <header className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold">{r.title}</h1>
+        <div className="min-w-0 basis-full wrap-anywhere md:flex-1">
+          <h1 className="page-title">{r.title}</h1>
           <p className="text-xs text-fg-muted">
             {r.definition.report_type} · {me?.auth_enabled && me.user.is_admin && `${r.owner_name} · `}started{' '}
             {timeAgo(r.created_at)} · {r.id}
           </p>
         </div>
-        <div className="flex items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <StatusBadge status={r.status} large />
           {active && r.queue_position == null && info.data?.demo_mode && me?.user.is_admin && (
             <button

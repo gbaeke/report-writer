@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1088 200" fill="none">
+  <defs>
+    <linearGradient id="sky">
+      <stop stop-color="#dfefe6"/><stop offset=".45" stop-color="#e5efe3"/>
+      <stop offset=".72" stop-color="#fff1d2"/><stop offset="1" stop-color="#c3ded3"/>
+    </linearGradient>
+    <linearGradient id="mist">
+      <stop stop-color="#dfefe6"/><stop offset=".23" stop-color="#dfefe6"/>
+      <stop offset=".53" stop-color="#dfefe6" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#f8efd3"/><stop offset="1" stop-color="#80b6aa"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".64" numOctaves="3" stitchTiles="stitch"/>
+    </filter>
+    <g id="pine" fill="currentColor">
+      <path d="M0 0 -3 13 -1 12 -6 22 -3 21 -8 30 -4 28 -10 39 -5 37 -12 47 -8 46 -14 54 -4 52 -1 51 -1 59 1 59 1 51 13 54 8 46 12 47 5 36 10 39 4 28 8 30 3 21 5 22 1 11 3 13Z"/>
+    </g>
+    <g id="grove">
+      <use href="#pine" transform="translate(0 26) scale(.65)"/>
+      <use href="#pine" transform="translate(10 19) scale(.8)"/>
+      <use href="#pine" transform="translate(20 30) scale(.6)"/>
+      <use href="#pine" transform="translate(33 5) scale(1.1)"/>
+      <use href="#pine" transform="translate(49 16) scale(.88)"/>
+      <use href="#pine" transform="translate(63 31) scale(.6)"/>
+      <use href="#pine" transform="translate(74 23) scale(.7)"/>
+    </g>
+    <g id="forest">
+      <use href="#grove"/><use href="#grove" transform="translate(79 10) scale(.8)"/>
+      <use href="#grove" transform="translate(140 0)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1088v200H0z"/>
+  <circle cx="785" cy="68" r="37" fill="#ffb365"/>
+  <path fill="#fff9de" opacity=".8" d="M580 56h138l-51-3-14-4-26 4zm208 19h119l-36-5-23 1zm-331-9h94l-29-4-15 2z"/>
+  <path stroke="#375955" stroke-width="1.6" stroke-linecap="round" d="M631 40q6 0 9 5 3-6 10-7m34-15q5 1 7 4 3-4 7-5m-23 35q4 0 6 3 2-4 6-4"/>
+  <!-- Distant peaks and sunlit faces -->
+  <path fill="#bfd3be" d="M280 130 446 63l46 13 26-9 24 4 60 27 47-19 18 2 22-10 33 16 21 3 23 14 49-18 17 2 63-38 17 6 24-9 56 27 96-36v108H280Z"/>
+  <path fill="#e1e2bd" d="m689 71-22 10-18-2-47 19 42-5 24-7-8 9zm206-21-63 38 31-8-7 9z"/>
+  <path fill="#86afa1" d="M246 98 344 53l59 20 52-14 40 20 50 6 34 15 71 8 56 21 80-19 62-14 49-18 31-3 72-40 88 39v75H246Z"/>
+  <path fill="#66968b" d="m1088 41-59 12-45 19-46 6-42 18-56 12-48 21h296z"/>
+  <path fill="#488075" d="M1088 62q-60 0-115 30l-61 13-38 14-50 13h264Z"/>
+  <use href="#forest" transform="translate(945 81) skewY(-13) scale(.55)" color="#488075"/>
+  <path fill="url(#lake)" d="M300 129h788v71H300z"/>
+  <path stroke="#fff6d8" stroke-linecap="round" stroke-width="2" d="M734 131h90m-55 3h31m-54 4h39m-20 4h53m-81 4h53m-21 5h31m-66 6h37m15 4h43m-77 7h45m-31 6h10m-40 8h52m-18 10h34m-144-49h43m124-7h25m-234 34h62m106-15h49"/>
+  <path fill="#50887a" d="M215 79q166-26 249 4t112 24l72 18 78 9H215z"/>
+  <path fill="#306b5f" d="M184 85q152-67 297 16l89 24 96 21-49 2H184Z"/>
+  <use href="#forest" color="#306b5f" transform="translate(425 65) skewY(15) scale(.47)"/>
+  <use href="#forest" color="#306b5f" transform="translate(521 102) skewY(15) scale(.3)"/>
+  <path fill="#1e554e" d="m1088 86-100 11-68 25-32 6-39 14 239 4Z"/>
+  <use href="#forest" color="#1e554e" transform="translate(893 111) skewY(-15) scale(.32)"/>
+  <use href="#forest" color="#1e554e" transform="translate(955 69) skewY(-9) scale(.68)"/>
+  <path fill="#194e46" d="M142 113q170-62 299 9l88 20 47 14 40 4-53 6H142z"/>
+  <use href="#forest" color="#194e46" transform="translate(355 55) skewY(12) scale(.93)"/>
+  <use href="#forest" color="#194e46" transform="translate(494 113) skewY(14) scale(.45)"/>
+  <path fill="#103d39" d="M1088 104q-94 15-119 48l-70 13-25 16-43 19h257zM101 200v-95l255 21 71 23 113 31 39 20z"/>
+  <g color="#103d39">
+    <use href="#forest" transform="translate(897 145) skewY(-15) scale(.54)"/>
+    <use href="#grove" transform="translate(970 93) skewY(-9) scale(1.3)"/>
+    <use href="#pine" transform="translate(1051 24) scale(2.5)"/>
+    <use href="#pine" transform="translate(1084 8) scale(2.8)"/>
+    <use href="#pine" transform="translate(1004 64) scale(1.9)"/>
+    <use href="#forest" transform="translate(320 58) skewY(15) scale(1.1)"/>
+  </g>
+  <path fill="url(#mist)" d="M0 0h1088v200H0z"/>
+  <path filter="url(#grain)" opacity=".22" style="mix-blend-mode:multiply" d="M0 0h1088v200H0z"/>
+</svg>

@@ -65,8 +65,8 @@ function Form({ initial }: { initial?: DefinitionOut }) {
       <Link to="/definitions" className="inline-flex items-center gap-1 text-fg-muted hover:text-fg">
         <ArrowLeft className="size-4" /> Definitions
       </Link>
-      <h1 className="text-xl font-semibold">{initial ? `Edit ${initial.name}` : 'New report definition'}</h1>
-      <div className="card space-y-4">
+      <h1 className="page-title">{initial ? `Edit ${initial.name}` : 'New report definition'}</h1>
+      <div className="card space-y-5 sm:p-6">
         <Field label="Name">
           <input className="input" value={d.name} onChange={(e) => set('name', e.target.value)} required />
         </Field>

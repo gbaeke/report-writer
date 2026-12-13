@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Paperclip, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
+import { FileText, Paperclip, Pencil, Play, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -10,6 +10,7 @@ import {
   listRunsQueryKey,
   startRunMutation,
 } from '@/client/@tanstack/react-query.gen'
+import { PageBanner } from '@/components/PageBanner'
 import type { DefinitionOut } from '@/client/types.gen'
 import { errorMessage, useMe } from '@/lib/api'
 
@@ -36,26 +37,28 @@ export function Definitions() {
   })
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Report definitions</h1>
-        {isAdmin && (
-          <Link to="/definitions/new" className="btn-ghost">
-            <Plus className="size-4" /> New definition
-          </Link>
-        )}
-      </div>
+    <div className="space-y-6">
+      <PageBanner
+        title="Definitions"
+        action={isAdmin ? { to: '/definitions/new', label: 'New definition' } : undefined}
+      />
       {definitions.isPending && <p className="text-fg-muted">Loading…</p>}
       {definitions.isError && <p className="text-danger">{errorMessage(definitions.error)}</p>}
-      {definitions.data?.length === 0 && <p className="card text-fg-muted">No definitions yet: create one.</p>}
-      <ul className="grid gap-3 md:grid-cols-2">
+      {definitions.data?.length === 0 && (
+        <p className="card text-fg-muted">
+          No definitions yet. {isAdmin ? 'Create one to start writing reports.' : 'Ask an admin to add a definition.'}
+        </p>
+      )}
+      <ul className="grid gap-5 md:grid-cols-2">
         {definitions.data?.map((d) => (
-          <li key={d.id} className="card flex flex-col gap-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="text-xs font-medium tracking-wide text-accent uppercase">{d.report_type}</div>
-              <div className="font-semibold">{d.name}</div>
+          <li key={d.id} className="card flex min-w-0 flex-col gap-5 wrap-anywhere sm:p-6">
+            <div className="min-w-0 flex-1 space-y-3">
+              <div className="w-fit rounded-md bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent">
+                {d.report_type}
+              </div>
+              <h2 className="text-xl font-semibold tracking-tight">{d.name}</h2>
               <p className="text-fg-muted">{d.topic}</p>
-              <p className="text-xs text-fg-muted">
+              <p className="text-xs leading-relaxed text-fg-muted">
                 {d.audience || 'General readers'} · about {d.length_words} words ·{' '}
                 {d.sections?.length ? `${d.sections.length} fixed sections` : 'outline by the agent'} ·{' '}
                 {d.allow_questions ? 'may ask you a question' : 'no questions'}
@@ -65,7 +68,7 @@ export function Definitions() {
                 {d.files.length > 0 && ` · ${d.files.length} source document${d.files.length === 1 ? '' : 's'}`}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-2 border-t border-border pt-4">
               <button className="btn-primary" onClick={() => setStarting(d)}>
                 <Play className="size-4" /> Start
               </button>
@@ -126,7 +129,7 @@ function StartDialog({
       onKeyDown={(e) => e.key === 'Escape' && onCancel()}
     >
       <div
-        className="card w-full max-w-lg space-y-4 shadow-xl"
+        className="card max-h-full w-full max-w-lg space-y-5 overflow-auto shadow-xl sm:p-6"
         role="dialog"
         aria-modal="true"
         aria-label={`Start ${definition.name}`}
