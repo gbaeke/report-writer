@@ -405,15 +405,6 @@ MCP, A2A and AG-UI protocols) confirms the core of the pattern and shaped the ru
 | Tests | `tests/test_durable.py` (the emulator), `tests/test_agent.py`, `tests/test_runs.py` |
 | What is handled and open | [reliability.md](reliability.md) |
 
-Where the reference implementation does not follow the pattern yet:
-
-- **Question deadlines (AD-6):** a question waits forever; there is no reminder or default.
-- **Retry ownership (AD-9):** two layers retry: the OpenAI client (`MODEL_MAX_RETRIES`, 10 retries on 429s, 5xx and
-  timeouts) and the scheduler's step attempts (`MAX_STEP_ATTEMPTS`, 3). LangGraph retry policies are not set. Worst
-  case: 11 × 3 = 33 requests for one model step.
-- **Token budget (AD-9):** none; the step limit (`MAX_RUN_STEPS`) bounds iterations only.
-- **Poison steps (AD-9):** they fail the run; there is no "needs attention" state or "retry from the last
-  checkpoint". A worker stopped during a deploy counts as a crashed attempt.
-- **Timeline events (AD-7):** not keyed by step and attempt; a re-run step shows its event twice.
-- **Snapshot versioning (AD-15):** no behaviour version stamped on threads yet.
-- **Compaction (AD-11):** deepagents summarises long conversations by itself; no policy per round.
+Where the reference implementation does not follow the pattern yet (question deadlines, one retry owner, a token
+budget, "needs attention" with retry from the last checkpoint, deploy drains, event keys, snapshot versioning,
+compaction) is tracked in one place: the "Proposed fixes" table in [reliability.md](reliability.md).

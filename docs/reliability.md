@@ -181,11 +181,16 @@ incident report takes about a minute.
 | 3 | Watchdog in the background check: end runs past a time budget, and mark stalled runs failed instead of only warning. | 2, 3 | **Done** (`MAX_RUN_MINUTES`). |
 | 4 | Step and token budget per run (LangGraph recursion limit, token count from the model's usage data). | 5 | **Done** for steps (`MAX_RUN_STEPS`, the integration's `Limits.max_steps`); tokens still open. |
 | 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | **Done** (`MAX_STEP_ATTEMPTS`, `runs.step_attempts`). |
-| 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. |
+| 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. Pattern AD-6. |
 | 7 | Timeouts on every tool. | 2 | **Done** (`TOOL_TIMEOUT_SECONDS`). |
 | 8 | Show "completed with problems" on the run and in the list when the report is incomplete. | 11 | **Done** (`runs.problems`, filled by `completion_problems`). |
 | 9 | Cap on concurrent runs: queue starts in the app and submit when there is room. | 12 | **Done** (admission). |
-| 10 | Deployment rule: drain runs before a deploy that changes tools or state, or version the graph name. | 8 | Document first; versioning when it bites. |
-| 11 | Idempotency key (run id + step) for any tool with an outside effect. | 9 | Before the first such tool. |
+| 10 | Deployment rule: drain runs before a deploy that changes tools or state, or version the graph name. Stamp a behaviour version on each thread at its start; change state shape in three deploys (add, write both, remove). | 8 | Document first; versioning when it bites. The adapter's `version=` pins the orchestration, not the checkpoints (pattern AD-15). |
+| 11 | Idempotency key (run id + tool call id) for any tool with an outside effect, deduplicated atomically at the effect (provider key or a unique constraint in the same transaction), not by a pre-check. | 9 | Before the first such tool. Pattern AD-4. |
 | 12 | Ignore late writes from a step that runs after cancel; clean up orphaned checkpoints in the cleanup job. | 10 | |
 | 13 | Try resubmitting a "missing" run under the same id when the emulator restarted. | 7 | Local only; low priority. |
+| 14 | One retry owner: decide between the OpenAI client (`MODEL_MAX_RETRIES`, 10 retries) and the step attempts (`MAX_STEP_ATTEMPTS`, 3). Today they multiply: up to 11 × 3 = 33 requests for one model step. | 6 | E.g. fewer step attempts for model errors, or count the client's retries in the step budget. Pattern AD-9. |
+| 15 | "Needs attention" instead of "failed" for a run stopped by a poison step or an outage, with an admin action "retry from the last checkpoint" (resets `step_attempts`, resumes the thread). | 1, 6 | Pattern AD-9. |
+| 16 | Don't count a drained step as a crash: on SIGTERM let the worker finish or hand back its step, and clear its `step_attempts` entry, so rolling deploys don't use up attempts. | 1 | Pattern AD-9. |
+| 17 | Key timeline events by step and attempt, so a re-run step reads as "retried" instead of showing its event twice. | 9 | Pattern AD-7. |
+| 18 | Compaction policy for long conversations across rounds (deepagents already summarises within a run). | | Pattern AD-11. |
