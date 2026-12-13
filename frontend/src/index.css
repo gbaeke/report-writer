@@ -1,0 +1,123 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens: every colour the app uses, once for light and once for dark. Components use the Tailwind names
+ * below (bg-surface, text-fg-muted, border-border, bg-accent ...), never raw colours, so a rebrand is this file only.
+ * Keep text colours at WCAG AA contrast (4.5:1) against bg and surface.
+ */
+:root {
+  --bg: #f8f8f7;
+  --surface: #ffffff;
+  --muted: #f0f0ee;
+  --border: #e2e2df;
+  --fg: #1c1c1e;
+  --fg-muted: #62626a;
+  --accent: #4f46e5;
+  --accent-fg: #ffffff;
+  --accent-soft: rgb(79 70 229 / 0.08);
+  --ok: #15803d;
+  --warn: #a16207;
+  --danger: #c62828;
+}
+.dark {
+  --bg: #18181a;
+  --surface: #222225;
+  --muted: #2c2c30;
+  --border: #3a3a3f;
+  --fg: #f4f4f2;
+  --fg-muted: #a6a6ad;
+  --accent: #a5a1f5;
+  --accent-fg: #18181a;
+  --accent-soft: rgb(165 161 245 / 0.12);
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  @apply bg-bg font-sans text-sm text-fg antialiased;
+  color-scheme: light;
+}
+.dark body {
+  color-scheme: dark;
+}
+
+/* the few patterns every screen repeats (Tailwind v4 @utility, so they work with variants and @apply);
+   anything used once stays inline */
+@utility card {
+  @apply rounded-lg border border-border bg-surface p-4;
+}
+@utility btn {
+  @apply inline-flex items-center gap-2 rounded-md px-3 py-1.5 font-medium transition-colors disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-accent text-accent-fg hover:opacity-90;
+}
+@utility btn-ghost {
+  @apply btn text-fg-muted hover:bg-muted hover:text-fg;
+}
+@utility input {
+  @apply w-full rounded-md border border-border bg-surface px-3 py-1.5 outline-none focus:border-accent;
+}
+@utility btn-danger {
+  @apply btn text-danger hover:bg-danger/10;
+}
+
+/* a rendered report (react-markdown): readable spacing without the typography plugin */
+@utility markdown {
+  @apply leading-relaxed;
+  & h1 {
+    @apply mb-4 text-2xl font-semibold;
+  }
+  & h2 {
+    @apply mt-6 mb-2 text-lg font-semibold;
+  }
+  & h3 {
+    @apply mt-4 mb-2 font-semibold;
+  }
+  & p {
+    @apply my-2;
+  }
+  & ul {
+    @apply my-2 list-disc pl-6;
+  }
+  & ol {
+    @apply my-2 list-decimal pl-6;
+  }
+  & table {
+    @apply my-3 border-collapse text-left;
+  }
+  & th,
+  & td {
+    @apply border border-border px-2 py-1;
+  }
+  & code {
+    @apply rounded bg-muted px-1;
+  }
+}

@@ -1,0 +1,70 @@
+# Local services: PostgreSQL and the Durable Task Scheduler emulator.
+#   scripts/db.sh up                       the database only
+#   docker compose up -d db dts            database + scheduler (scripts/run-local.sh does this)
+# Everything as images, like on Azure: the app, two workers, database and scheduler:
+#   docker compose --profile app up --build
+name: report-writer
+
+x-app: &app
+  build: .
+  env_file: [{ path: .env, required: false }]
+  environment: &app-env
+    HOST: 0.0.0.0  # .env holds the values for running on this machine; inside a container it's these
+    PORT: "8000"
+    DATABASE_URL: postgresql://report_writer:report_writer@db:5432/report_writer
+    DTS_ENDPOINT: http://dts:8080
+    DTS_TASKHUB: report-writer
+    # the agentgateway on this machine (it holds the provider keys)
+    MODEL_BASE_URL: http://host.docker.internal:4000/v1
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  depends_on:
+    db: { condition: service_healthy }
+    dts: { condition: service_started }
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: report_writer
+      POSTGRES_PASSWORD: report_writer  # local only
+      POSTGRES_DB: report_writer
+    ports: ["127.0.0.1:54631:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql  # PostgreSQL 18+ images keep their data in a versioned folder below this
+      - ./scripts/db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "report_writer"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Durable Task Scheduler emulator: gRPC on 54632, dashboard on http://localhost:54633 (task hub report-writer).
+  # It keeps its state in memory: removing the container forgets every run (the database keeps the app's view).
+  dts:
+    image: mcr.microsoft.com/dts/dts-emulator:latest
+    environment:
+      DTS_TASK_HUB_NAMES: report-writer,report-writer-test  # the second one for tests/test_durable.py
+    ports: ["127.0.0.1:54632:8080", "127.0.0.1:54633:8082"]
+
+  app:
+    <<: *app
+    profiles: [app]
+    ports: ["127.0.0.1:8306:8000"]
+
+  # Two workers: either one can continue any run. restart: a worker killed from the demo button comes back.
+  worker-1:
+    <<: *app
+    profiles: [app]
+    command: ["report-writer-worker"]
+    restart: unless-stopped
+    environment: { <<: *app-env, WORKER_NAME: worker-1 }
+
+  worker-2:
+    <<: *app
+    profiles: [app]
+    command: ["report-writer-worker"]
+    restart: unless-stopped
+    environment: { <<: *app-env, WORKER_NAME: worker-2 }
+
+volumes:
+  pgdata:

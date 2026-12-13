@@ -1,0 +1,194 @@
+"""The report-writing agent: a LangChain deep agent without sub-agents.
+
+It plans with its todo list, can ask the user one question (a LangGraph interrupt: the run waits durably until the
+answer arrives), writes and saves every section itself, then assembles the report. The worker attaches it to Durable
+Task (durable.py): every model call and every tool call is a durable step, and the agent's state is in PostgreSQL.
+
+Why no sub-agents: a sub-agent behind deepagents' `task` tool runs inside one tool call, so after a crash it starts
+over from scratch (see the durable-report-writer spike).
+"""
+
+import os
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from deepagents import create_deep_agent
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, TodoListMiddleware
+from langchain.agents.middleware.types import ToolCallRequest
+from langchain.tools import ToolRuntime, tool
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolMessage
+from langchain_openai import ChatOpenAI
+from langgraph.config import get_config
+from langgraph.errors import GraphBubbleUp
+from langgraph.types import Checkpointer, Command, interrupt
+
+from .config import Settings
+from .progress import Progress
+
+# create_deep_agent always adds filesystem tools and `task` (a general-purpose sub-agent): the model never sees them
+ALLOWED_TOOLS = {"write_todos", "research", "save_section", "save_report", "ask_user"}
+
+SYSTEM_PROMPT = """You write business reports. The user message holds the report definition.
+
+Work in this order:
+1. Make a plan with write_todos: one todo per section, then one for the executive summary. Keep it updated as you go.
+2. If something essential is unclear, call ask_user once with one short, concrete question. If questions are
+   switched off, or nothing essential is unclear, make a reasonable assumption and state it in the report.
+3. For each section, in order: call research for it, write it (Markdown, no heading, within the word budget), then
+   call save_section with its number, title and text. Text that is not saved with save_section is lost.
+   Never put section text in your replies.
+4. Call save_report with the report title and an executive summary of 3 to 5 Markdown bullets.
+5. Reply with one sentence. Do not use any other tools."""
+
+
+def make_model(settings: Settings) -> ChatOpenAI:
+    """The model through an OpenAI-compatible endpoint, on the Responses API (reasoning models refuse function tools
+    on /chat/completions). store=False: the conversation lives in our checkpoints, not at the provider."""
+    return ChatOpenAI(
+        model=settings.model_name,
+        base_url=settings.model_base_url,
+        api_key=settings.model_api_key,
+        timeout=settings.model_timeout_seconds,
+        use_responses_api=True,
+        store=False,
+        include=["reasoning.encrypted_content"],
+    )
+
+
+def run_id_of(config: Any) -> str:
+    """The run id: the LangGraph thread id, which is also the Durable Task instance id."""
+    return str((config or {}).get("configurable", {}).get("thread_id", ""))
+
+
+def build_agent(model: BaseChatModel, progress: Progress, checkpointer: Checkpointer = None):
+    """The compiled graph. No checkpointer for Durable Task (attach_durability gives it the PostgresSaver); tests
+    running it in-process pass one, which interrupt() needs."""
+
+    @tool
+    def research(query: str) -> str:
+        """Look up background material for one section of the report."""
+        # Demo stub. In production: a real search (web, Azure AI Search, an MCP server) that returns sources.
+        return (
+            f"No live research source is connected in this demo (query: {query!r}). Write from general knowledge, "
+            "keep figures round and mark uncertain ones as estimates."
+        )
+
+    @tool
+    def save_section(index: int, title: str, markdown: str, runtime: ToolRuntime) -> str:
+        """Save one section (1-based index). Saving the same index again replaces it."""
+        run_id = run_id_of(runtime.config)
+        progress.save_section(run_id, index, title, markdown)
+        progress.event(run_id, "section", f"Section {index} saved: {title}", {"index": index})
+        return f"Section {index} saved."
+
+    @tool
+    def save_report(title: str, summary: str, runtime: ToolRuntime) -> str:
+        """Assemble the final report from the saved sections, with this title and executive summary."""
+        run_id = run_id_of(runtime.config)
+        count = progress.save_report(run_id, title, summary)
+        progress.event(run_id, "step", f"Report assembled from {count} sections")
+        return f"The report is saved with {count} sections."
+
+    @tool
+    def ask_user(question: str, runtime: ToolRuntime) -> str:
+        """Ask the user one short question and wait for the answer."""
+        if not progress.allows_questions(run_id_of(runtime.config)):
+            return "Questions are switched off for this report: make a reasonable assumption, state it, and go on."
+        # The run pauses here until the answer arrives (minutes or days; no worker waits). On resume this tool runs
+        # again from the top and interrupt() returns the answer, so nothing above may have side effects.
+        answer = interrupt({"question": question})
+        return f"The user answered: {answer}"
+
+    middleware: list[AgentMiddleware[Any, Any, Any]] = [TodoListMiddleware(), RunMiddleware(progress)]
+    return create_deep_agent(
+        model=model,
+        tools=[research, save_section, save_report, ask_user],
+        system_prompt=SYSTEM_PROMPT,
+        # write_todos (the plan the UI shows) is not a deepagents default for every model: add it explicitly
+        middleware=middleware,
+        checkpointer=checkpointer,
+    )
+
+
+class RunMiddleware(AgentMiddleware):
+    """Keeps the agent to its tools, writes the timeline, and (demo mode) lets a worker die on request."""
+
+    def __init__(self, progress: Progress) -> None:
+        super().__init__()
+        self.progress = progress
+
+    # --- model calls
+    def _before_model(self, request: ModelRequest) -> tuple[str, ModelRequest]:
+        run_id = run_id_of(get_config())
+        self._maybe_crash(run_id)
+        tools = [t for t in request.tools if _tool_name(t) in ALLOWED_TOOLS]
+        return run_id, request.override(tools=tools)
+
+    def _after_model(self, run_id: str, response: ModelResponse) -> None:
+        message = response.result[0] if response.result else None
+        calls = getattr(message, "tool_calls", None) or []
+        step = "; ".join(_describe(c) for c in calls) if calls else "Finished"
+        self.progress.event(run_id, "step", step)
+
+    def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> Any:
+        run_id, request = self._before_model(request)
+        response = handler(request)
+        self._after_model(run_id, response)
+        return response
+
+    async def awrap_model_call(
+        self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
+    ) -> Any:
+        run_id, request = self._before_model(request)
+        response = await handler(request)
+        self._after_model(run_id, response)
+        return response
+
+    # --- tool calls
+    def wrap_tool_call(
+        self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]]
+    ) -> ToolMessage | Command[Any]:
+        call = request.tool_call
+        run_id = run_id_of(request.runtime.config)
+        self._maybe_crash(run_id)
+        if call["name"] not in ALLOWED_TOOLS:
+            return ToolMessage(f"Tool {call['name']} is not available.", tool_call_id=call["id"] or "", status="error")
+        try:
+            result = handler(request)
+        except GraphBubbleUp:  # an interrupt (ask_user) is not an error
+            raise
+        except Exception as e:
+            self.progress.event(run_id, "error", f"{call['name']} failed: {e}")
+            raise
+        if call["name"] == "write_todos" and not (isinstance(result, ToolMessage) and result.status == "error"):
+            todos = call["args"].get("todos", [])
+            done = sum(1 for t in todos if t.get("status") == "completed")
+            self.progress.event(run_id, "plan", f"Plan updated: {done} of {len(todos)} done", {"todos": todos})
+        return result
+
+    def _maybe_crash(self, run_id: str) -> None:
+        if run_id and self.progress.take_crash_request(run_id):
+            self.progress.event(run_id, "warning", f"Demo: worker {self.progress.worker} was killed in mid-run")
+            os._exit(137)  # a hard crash, like a node or container dying: no cleanup, no goodbye to the scheduler
+
+
+def _tool_name(t: Any) -> str:
+    return t.get("name", "") if isinstance(t, dict) else getattr(t, "name", "")
+
+
+def _describe(call: Any) -> str:
+    args = call.get("args") or {}
+    match call["name"]:
+        case "research":
+            return f"Researching: {args.get('query', '')}"
+        case "save_section":
+            return f"Writing section {args.get('index')}: {args.get('title', '')}"
+        case "write_todos":
+            return "Updating the plan"
+        case "ask_user":
+            return "Asking you a question"
+        case "save_report":
+            return "Assembling the report"
+        case name:
+            return f"Calling {name}"

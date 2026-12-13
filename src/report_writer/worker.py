@@ -1,0 +1,47 @@
+"""The worker: runs the agent's durable steps. Run two or more; any of them can continue any run.
+
+    uv run report-writer-worker        (settings from .env, like the API)
+
+It holds no state of its own: a run's state is in PostgreSQL (checkpoints) and DTS (what is next), so a worker can
+die at any moment and another one carries on with the step that was cut off.
+"""
+
+import logging
+import signal
+import threading
+
+from durabletask.azuremanaged.worker import DurableTaskSchedulerWorker
+from sqlalchemy.orm import sessionmaker
+
+from .agent import build_agent, make_model
+from .config import get_settings
+from .db import make_engine, run_migrations
+from .durable import checkpoint_pool, dts_options, make_checkpointer, register
+from .middleware import setup_logging
+from .progress import Progress
+
+log = logging.getLogger(__name__)
+
+
+def main() -> None:
+    settings = get_settings()
+    setup_logging(settings.log_json)
+    run_migrations(settings)  # the app's tables, whichever process starts first (under a lock)
+    engine = make_engine(settings)
+    progress = Progress(sessionmaker(engine, expire_on_commit=False), settings.worker_name)
+    pool = checkpoint_pool(settings)
+    registration = register(build_agent(make_model(settings), progress), make_checkpointer(pool))
+
+    worker = DurableTaskSchedulerWorker(**dts_options(settings))
+    registration.register(worker)
+    worker.start()
+    log.info("worker %s started on %s (task hub %s)", progress.worker, settings.dts_endpoint, settings.dts_taskhub)
+
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):  # SIGTERM: Container Apps / compose stopping or scaling in
+        signal.signal(sig, lambda *_: stop.set())
+    stop.wait()
+    log.info("worker %s stopping", progress.worker)
+    worker.stop()  # a step still running is re-delivered to another worker by the scheduler
+    pool.close()
+    engine.dispose()

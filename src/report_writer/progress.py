@@ -1,0 +1,60 @@
+"""What the agent writes into the app's tables while it works: timeline events, sections and the final report.
+
+These writes are side effects outside the agent's checkpoints. After a crash a cut-off step runs again, so they are
+written to be repeated safely: sections and the report overwrite, and an event shows up twice (as it happened).
+"""
+
+import os
+import socket
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session, sessionmaker
+
+from .models import Run, RunEvent, RunSection
+
+
+def default_worker_name() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+class Progress:
+    def __init__(self, session_factory: sessionmaker[Session], worker: str = "") -> None:
+        self.session_factory = session_factory
+        self.worker = worker or default_worker_name()
+
+    def event(self, run_id: str, kind: str, message: str, data: Any = None) -> None:
+        with self.session_factory() as s:
+            s.add(RunEvent(run_id=run_id, kind=kind, message=message, worker=self.worker, data=data))
+            s.commit()
+
+    def save_section(self, run_id: str, index: int, title: str, markdown: str) -> None:
+        values = {"title": title, "markdown": markdown, "worker": self.worker}
+        stmt = insert(RunSection).values(run_id=run_id, index=index, **values)
+        with self.session_factory() as s:
+            s.execute(stmt.on_conflict_do_update(index_elements=["run_id", "index"], set_=values))
+            s.commit()
+
+    def save_report(self, run_id: str, title: str, summary: str) -> int:
+        """Assemble the report from the saved sections. Returns how many sections it has."""
+        with self.session_factory() as s:
+            sections = s.scalars(select(RunSection).where(RunSection.run_id == run_id).order_by(RunSection.index))
+            parts = [f"# {title}", "## Executive summary", summary.strip()]
+            parts += [f"## {sec.index}. {sec.title}\n\n{sec.markdown.strip()}" for sec in sections]
+            s.execute(update(Run).where(Run.id == run_id).values(report="\n\n".join(parts) + "\n"))
+            s.commit()
+            return len(parts) - 3
+
+    def allows_questions(self, run_id: str) -> bool:
+        with self.session_factory() as s:
+            definition = s.scalar(select(Run.definition).where(Run.id == run_id))
+            return bool(definition and definition.get("allow_questions"))
+
+    def take_crash_request(self, run_id: str) -> bool:
+        """Demo mode: True once if someone asked for this run's worker to die (the flag is cleared atomically)."""
+        stmt = update(Run).where(Run.id == run_id, Run.crash_requested).values(crash_requested=False)
+        with self.session_factory() as s:
+            hit = s.execute(stmt.returning(Run.id)).first() is not None
+            s.commit()
+            return hit

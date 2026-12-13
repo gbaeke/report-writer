@@ -1,0 +1,90 @@
+"""The agent in-process with a scripted model: tools, timeline, question and answer, the tool allowlist."""
+
+import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from sqlalchemy import select
+
+from report_writer.agent import build_agent
+from report_writer.models import Run, RunEvent, RunSection
+from report_writer.progress import Progress
+
+from .fakes import call, scripted
+
+TODOS = [{"content": "Section 1: Market size", "status": "in_progress"}, {"content": "Summary", "status": "pending"}]
+
+
+def make_run(session_factory, run_id: str, allow_questions: bool = True) -> None:
+    with session_factory() as s:
+        s.add(Run(id=run_id, definition={"allow_questions": allow_questions}, title="t", status="running"))
+        s.commit()
+
+
+def events(session_factory, run_id: str) -> list[tuple[str, str]]:
+    with session_factory() as s:
+        rows = s.scalars(select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.id))
+        return [(e.kind, e.message) for e in rows]
+
+
+def tool_results(result) -> list[str]:
+    return [str(m.content) for m in result["messages"] if m.type == "tool"]
+
+
+@pytest.fixture
+def progress(session_factory) -> Progress:
+    return Progress(session_factory, "test-worker")
+
+
+def test_writes_sections_and_report_after_an_answer(session_factory, progress):
+    make_run(session_factory, "run-a")
+    model = scripted(
+        [
+            call("write_todos", "c1", todos=TODOS),
+            call("ask_user", "c2", question="Which region?"),
+            call("research", "c3", query="EV charging Flanders"),
+            call("save_section", "c4", index=1, title="Market size", markdown="About 60,000 public points."),
+            call("save_report", "c5", title="EV charging", summary="- Growing fast"),
+            AIMessage("The report is ready."),
+        ]
+    )
+    agent = build_agent(model, progress, checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "run-a"}}
+
+    first = agent.invoke({"messages": [{"role": "user", "content": "Write it"}]}, config)
+    assert first["__interrupt__"][0].value == {"question": "Which region?"}  # the run pauses here
+
+    result = agent.invoke(Command(resume="Flanders"), config)
+    assert "The user answered: Flanders" in tool_results(result)
+    with session_factory() as s:
+        report = s.scalar(select(Run.report).where(Run.id == "run-a"))
+        assert [x.title for x in s.scalars(select(RunSection))] == ["Market size"]
+    assert report is not None
+    assert report.startswith("# EV charging\n\n## Executive summary\n\n- Growing fast\n\n## 1. Market size")
+
+    timeline = events(session_factory, "run-a")
+    assert ("plan", "Plan updated: 0 of 2 done") in timeline
+    assert ("step", "Writing section 1: Market size") in timeline
+    assert ("section", "Section 1 saved: Market size") in timeline
+    assert timeline[-1] == ("step", "Finished")
+
+
+def test_offers_only_its_own_tools(session_factory, progress):
+    make_run(session_factory, "run-b")
+    model = scripted([call("ls", "c1", path="/"), AIMessage("Done.")])
+    agent = build_agent(model, progress, checkpointer=InMemorySaver())
+    result = agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-b"}})
+
+    assert set(model.offered_tools[0]) == {"write_todos", "research", "save_section", "save_report", "ask_user"}
+    assert tool_results(result) == ["Tool ls is not available."]
+
+
+def test_questions_switched_off_means_no_interrupt(session_factory, progress):
+    make_run(session_factory, "run-c", allow_questions=False)
+    model = scripted([call("ask_user", "c1", question="Region?"), AIMessage("Ok.")])
+    agent = build_agent(model, progress, checkpointer=InMemorySaver())
+    result = agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-c"}})
+
+    assert "__interrupt__" not in result
+    assert "Questions are switched off" in tool_results(result)[0]

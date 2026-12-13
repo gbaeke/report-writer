@@ -1,0 +1,184 @@
+"""Runs: start one from a definition, list them, follow one, answer its question, cancel, delete, and (demo) kill
+the worker it runs on. Status comes from the scheduler on every read (runs.refresh).
+
+Access: a run belongs to the user who started it. Users see and act on their own runs only (someone else's run is a
+404, so its existence isn't revealed); admins (the Reports.Admin app role) see every run. Sign-in off: everything."""
+
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+
+from .. import runs
+from ..auth import User, UserDep
+from ..config import Settings
+from ..db import SessionDep
+from ..durable import Runner
+from ..models import ReportDefinition, Run, RunEvent, RunSection
+from .definitions import DefinitionIn
+from .errors import ApiError, get_or_404
+
+router = APIRouter(tags=["runs"])
+
+
+def get_runner(request: Request) -> Runner:
+    return request.app.state.runner
+
+
+def get_app_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+RunnerDep = Annotated[Runner, Depends(get_runner)]
+SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+
+
+class RunSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    status: str
+    owner_name: str
+    definition_id: int | None
+    error: str | None
+    question: str | None
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    at: datetime
+    kind: str
+    message: str
+    worker: str
+
+
+class SectionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    index: int
+    title: str
+    markdown: str
+    worker: str
+    updated_at: datetime
+
+
+class TodoOut(BaseModel):
+    content: str
+    status: str
+
+
+class RunDetail(RunSummary):
+    definition: DefinitionIn
+    report: str | None
+    stalled: bool
+    plan: list[TodoOut]
+    sections: list[SectionOut]
+    events: list[EventOut]
+
+
+class AnswerIn(BaseModel):
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+class InfoOut(BaseModel):
+    demo_mode: bool
+
+
+def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
+    events = list(session.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.id)))
+    sections = session.scalars(select(RunSection).where(RunSection.run_id == run.id).order_by(RunSection.index))
+    plan_events = [e for e in events if e.kind == "plan" and isinstance(e.data, dict)]
+    todos: list[Any] = plan_events[-1].data.get("todos", []) if plan_events else []  # pyright: ignore[reportOptionalMemberAccess]
+    return RunDetail.model_validate(
+        {
+            **RunSummary.model_validate(run).model_dump(),
+            "definition": run.definition,
+            "report": run.report,
+            "stalled": runs.is_stalled(session, run, settings.stall_after_seconds),
+            "plan": [TodoOut(content=str(t.get("content", "")), status=str(t.get("status", ""))) for t in todos],
+            "sections": [SectionOut.model_validate(s) for s in sections],
+            "events": [EventOut.model_validate(e) for e in events],
+        }
+    )
+
+
+def _run(session: SessionDep, run_id: str, user: User) -> Run:
+    """The run, if this user may see it. Someone else's run is "not found", like one that doesn't exist."""
+    run = session.get(Run, run_id)
+    if run is None or not (user.is_admin or run.owner == user.id):
+        raise ApiError("not_found", f"Run {run_id} not found", 404)
+    return run
+
+
+@router.get("/info")
+def info(settings: SettingsDep) -> InfoOut:
+    return InfoOut(demo_mode=settings.demo_mode)
+
+
+@router.post("/definitions/{definition_id}/runs", status_code=201)
+def start_run(
+    definition_id: int, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep
+) -> RunDetail:
+    definition = get_or_404(session, ReportDefinition, definition_id)
+    run = runs.start_run(session, runner, definition, owner=user.id, owner_name=user.name)
+    return detail(session, run, settings)
+
+
+@router.get("/runs")
+def list_runs(session: SessionDep, runner: RunnerDep, user: UserDep) -> list[RunSummary]:
+    query = select(Run).order_by(Run.created_at.desc())
+    if not user.is_admin:
+        query = query.where(Run.owner == user.id)
+    rows = list(session.scalars(query))
+    for run in rows:
+        runs.refresh(session, runner, run)
+    return [RunSummary.model_validate(r) for r in rows]
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: str, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep) -> RunDetail:
+    run = _run(session, run_id, user)
+    runs.refresh(session, runner, run)
+    return detail(session, run, settings)
+
+
+@router.post("/runs/{run_id}/answer")
+def answer_run(
+    run_id: str, data: AnswerIn, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep
+) -> RunDetail:
+    run = _run(session, run_id, user)
+    runs.answer(session, runner, run, data.answer.strip())
+    return detail(session, run, settings)
+
+
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(run_id: str, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep) -> RunDetail:
+    run = _run(session, run_id, user)
+    runs.cancel(session, runner, run)
+    return detail(session, run, settings)
+
+
+@router.delete("/runs/{run_id}", status_code=204)
+def delete_run(run_id: str, session: SessionDep, runner: RunnerDep, user: UserDep) -> None:
+    runs.delete(session, runner, _run(session, run_id, user))
+
+
+@router.post("/runs/{run_id}/kill-worker")
+def kill_worker(run_id: str, session: SessionDep, settings: SettingsDep, user: UserDep) -> RunDetail:
+    """Demo mode, admins only: the worker that runs this run's next step exits hard (os._exit), the other one takes
+    over."""
+    if not settings.demo_mode:
+        raise ApiError("not_found", "No API endpoint /api/runs/kill-worker", 404)
+    if not user.is_admin:
+        raise ApiError("forbidden", "Only admins can kill a worker.", 403)
+    run = _run(session, run_id, user)
+    runs.request_crash(session, run)
+    return detail(session, run, settings)

@@ -1,0 +1,40 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: report_writer
+          POSTGRES_PASSWORD: report_writer
+          POSTGRES_DB: report_writer_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U report_writer" --health-interval 2s --health-timeout 5s --health-retries 20
+      # the Durable Task Scheduler emulator: tests/test_durable.py runs the agent on it (skipped without it)
+      dts:
+        image: mcr.microsoft.com/dts/dts-emulator:latest
+        env:
+          DTS_TASK_HUB_NAMES: report-writer-test
+        ports: ["54632:8080"]
+    env:
+      TEST_DATABASE_URL: postgresql://report_writer:report_writer@localhost:5432/report_writer_test
+      TEST_DTS_ENDPOINT: http://localhost:54632
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3  # setup-uv publishes no moving major tag; Dependabot bumps it
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: uv sync --locked
+      - run: scripts/check.sh

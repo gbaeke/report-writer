@@ -1,0 +1,117 @@
+# Report Writer
+
+An agent that writes business reports, and keeps writing when you leave, when a worker dies, or while it waits for
+your answer to a question. A demo on its way to production: LangChain Deep Agents on Azure Durable Task Scheduler,
+with the agent's state in PostgreSQL.
+
+## What it does
+
+1. **Definitions**: describe a kind of report (type, topic, audience, tone, length, optional fixed sections,
+   guidance, whether the agent may ask you something). Three samples are included.
+2. **Start** a run. It belongs to the scheduler and the workers, not to your browser: close the tab and come back
+   whenever you like.
+3. **Follow it**: status, the agent's plan, a timeline of every step (with the worker that did it), sections as they
+   are saved, and the finished report (Markdown, downloadable).
+4. **Answer questions**: when the agent needs you, the run shows "Needs your answer". It waits durably, without a
+   worker busy, until you answer; then it continues.
+5. **See failures**: a failed run shows the error; a run that makes no progress for a while is marked as stalled.
+6. **Demo: kill a worker** (with `DEMO_MODE=true`, admins only): the worker that runs the next step exits hard. The
+   other worker carries on with that step; nothing finished is redone. The timeline shows "Continued on worker-1".
+
+## Sign-in (optional): Entra ID
+
+Off by default: everyone is one demo user who sees everything. On when `ENTRA_CLIENT_ID` is set:
+
+- Everyone in the tenant can sign in, see every report definition and start runs from it.
+- A run belongs to whoever started it: users see (and answer, cancel, delete) only their own runs.
+- The app role **Reports.Admin** sees every user's runs (with the owner's name), edits definitions, and may use the
+  demo "kill worker" button.
+
+Set it up once per tenant, with `az login` done (it creates the app registration, the role, and a client secret in
+`.env`; it never prints the secret, and it's safe to run again):
+
+```bash
+scripts/entra-setup.sh admin@<tenant>.onmicrosoft.com     # the user who gets Reports.Admin
+```
+
+How it is built (`src/report_writer/auth.py`): the backend signs users in (no tokens in the browser) with the
+authorization code flow and PKCE, as a single-tenant confidential client with only `openid profile`. Users are
+identified by their Entra object id (`oid`) and tenant (`tid`), never by email. The session is an encrypted, httponly,
+SameSite=Lax cookie with an absolute lifetime of `SESSION_HOURS` (8): role changes and removed users take effect
+when it ends, at the latest. State-changing requests must come from the app's own origin. Sign-out ends the Entra
+session too.
+
+## Run it
+
+Needs [uv](https://docs.astral.sh/uv/), Node.js 26+, Docker, and a model behind an OpenAI-compatible endpoint
+(locally the agentgateway on `http://localhost:4000/v1`; see `.env.example`).
+
+```bash
+docker compose --profile app up --build   # everything as containers: http://localhost:8306
+```
+
+That is PostgreSQL, the Durable Task Scheduler emulator (dashboard http://localhost:54633, task hub
+`report-writer`), the app and two workers. A killed worker container restarts by itself.
+
+Or with the app and two workers as processes on this machine (database and scheduler in Docker):
+
+```bash
+scripts/run-local.sh        # http://localhost:8306; worker logs in .local/
+```
+
+Settings live in `.env` (created from `.env.example` on the first run).
+
+## How it works
+
+```
+browser ──► API (FastAPI + React)  ── start / status / answer / cancel ──►  Durable Task Scheduler
+              │ reads                                                        │ schedules every model call and
+              ▼                                                              ▼ tool call as an activity
+          PostgreSQL ◄──── events, sections, report ────  worker-1, worker-2 (the deep agent)
+          (app tables + LangGraph checkpoints) ◄──── agent state ────┘
+```
+
+- One id per run: the app's run id is the DTS instance id and the LangGraph thread id.
+- The scheduler decides what runs next and re-delivers a step whose worker died. The agent's state (messages,
+  plan) is in PostgreSQL, never in the scheduler's payloads.
+- The agent is a deep agent **without sub-agents**, limited to its own tools: `write_todos` (the plan),
+  `research` (a demo stub), `save_section`, `save_report`, `ask_user` (a LangGraph interrupt).
+- The API asks the scheduler for a run's status when you look at it; the workers write the timeline.
+
+Why it is built this way (and what failed with the alternatives) is measured in the spike:
+`~/Projects/durable-report-writer/FINDINGS.md`.
+
+## Develop
+
+```bash
+scripts/run-local.sh --dev  # hot reload on http://localhost:5173
+scripts/check.sh            # lint, types, tests: what CI runs
+```
+
+`tests/test_durable.py` runs the agent on the real scheduler (emulator) with a scripted model: start, question,
+answer, completion. It is skipped when the emulator isn't running (`docker compose up -d dts`). No test calls a real
+model. API docs: http://localhost:8306/api/docs
+
+## Before production
+
+Not done yet, on purpose (local demo first):
+
+- **Azure**: Container Apps for the app and the workers (at least 2 replicas), Azure Durable Task Scheduler (managed
+  identity with *Durable Task Data Contributor*; `DTS_ENDPOINT=https://...` already switches to
+  `DefaultAzureCredential`), PostgreSQL Flexible Server with Entra auth (the checkpointer pool needs the token
+  callback described in the blueprint's `database.md`), the model on Foundry. Not tested on Azure DTS yet: how fast
+  another replica takes over a step after a crash.
+- **Sign-in on Azure**: run `scripts/entra-setup.sh <admin> https://<app url>` to add the app's redirect URIs, set
+  `PUBLIC_URL`, and replace the client secret with a managed identity as federated credential (no secret to rotate).
+  To have someone lose access before their session ends (8 h), shorten `SESSION_HOURS` or add a server-side session
+  store with revocation. Manage admins with a group assigned to the role rather than single users.
+- **Status in the background**: today the API refreshes a run's status from the scheduler when it is read. With many
+  runs, move that to a small loop (or the worker) and let the API read the database only.
+- **Cleanup**: finished runs keep their DTS history and checkpoints until deleted. Add a job that deletes old runs
+  (`DELETE /api/runs/{id}` already purges both).
+- **Real research**: `research` is a stub; connect a real source (web search, Azure AI Search, an MCP server).
+- **Questions**: a question waits forever. Decide whether it expires, and notify the user (mail, Teams).
+- **Versioning**: changing the agent's tools or graph while runs are in flight needs the adapter's `version=` /
+  `previous_versions=`.
+- **The preview**: `langchain-azure-compute` is in public preview and `deepagents` moves fast. Pin both, and run
+  `tests/test_durable.py` on every upgrade.

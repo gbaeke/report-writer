@@ -1,0 +1,63 @@
+[project]
+name = "report-writer"
+version = "0.1.0"
+description = "Report Writer"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "azure-identity>=1.27.1",
+    "cryptography>=51.0.1",
+    "deepagents>=0.7.46",
+    "fastapi>=0.168.0",
+    "langchain-azure-compute[durabletask]>=0.2.0",
+    "langchain-openai>=1.8.9",
+    "langgraph-checkpoint-postgres>=3.3.0",
+    "msal>=1.40.0",
+    "psycopg[binary,pool]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1.10",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+report-writer = "report_writer:main"
+report-writer-worker = "report_writer.worker:main"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade, simplify, comprehensions, return, pathlib, ruff, FastAPI,
+# security (bandit), unused arguments, print, commented-out code, and McCabe complexity: a function over 10
+# branches is a function to split
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "RET", "PTH", "RUF", "FAST", "S", "ARG", "T20", "ERA", "C90"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "ARG"]  # asserts, test secrets, fixtures used for their side effect
+"src/*/openapi.py" = ["T201"]  # prints the schema
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+# the integration's "public preview" notice, once per call site: known, and not something a test can act on
+filterwarnings = ["ignore::langchain_core._api.beta_decorator.LangChainBetaWarning"]
