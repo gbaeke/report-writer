@@ -33,7 +33,7 @@ from report_writer.durable import (
 from report_writer.models import Run, RunEvent, RunSection
 from report_writer.progress import Progress
 
-from .fakes import call, scripted
+from .fakes import call, flaky, scripted
 
 TEST_DTS_ENDPOINT = os.environ.get("TEST_DTS_ENDPOINT", "http://localhost:54632")
 
@@ -251,6 +251,43 @@ def test_a_revision_continues_the_same_conversation(settings, session_factory):
 
         runner.delete(run_id, [run_id, second])
         assert runner.state(second).status == "missing"
+    finally:
+        worker.stop()
+        sdk.close()
+        pool.close()
+
+
+@pytest.mark.parametrize("failures", [1, 2], ids=["recovers", "fails"])
+def test_a_failing_step_is_retried_then_fails_the_run(settings, session_factory, failures):
+    """A step that raises (the model unreachable once its own retries ran out) is tried MAX_STEP_ATTEMPTS times by
+    the scheduler. Within that it recovers; beyond it the run fails with the step's own error."""
+    settings = settings.model_copy(update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test"})
+    progress = Progress(session_factory, "e2e-worker")
+    model = flaky([call("save_report", "c1", title="EV", summary="- One"), AIMessage("Done.")], failures)
+    graph_name = f"e2e_{uuid.uuid4().hex[:8]}"
+    pool = checkpoint_pool(settings)
+    checkpointer = make_checkpointer(pool)
+    worker = DurableTaskSchedulerWorker(**dts_options(settings))
+    register(build_agent(model, progress), checkpointer, graph_name, attempts=2).register(worker)
+    worker.start()
+    sdk = DurableTaskSchedulerClient(**dts_options(settings))
+    try:
+        # the client side fixes the limits into the run at its start: the API's MAX_STEP_ATTEMPTS is the one that counts
+        client_side = register(build_agent(scripted([]), progress), checkpointer, graph_name, attempts=2)
+        runner = DurableRunner(client_side, sdk, checkpointer)
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
+        with session_factory() as s:
+            s.add(Run(id=run_id, definition={}, title="t", status="running", submitted_at=datetime.now(UTC)))
+            s.commit()
+        runner.start(run_id, "Write it.")
+        state = wait_for(lambda: runner.state(run_id), lambda st: st.status != "running")
+
+        if failures == 1:
+            assert state.status == "completed", state.error
+        else:
+            assert (state.status, state.error) == ("failed", "The model is unreachable")
+            assert model.failures == 0  # tried exactly twice
+        runner.delete(run_id)
     finally:
         worker.stop()
         sdk.close()

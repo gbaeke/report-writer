@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # watchdog: a round still working after this many minutes is stopped and marked failed. Time spent waiting for
     # the user's answer doesn't count (an answer starts the clock again). 0 switches the watchdog off.
     max_run_minutes: int = 10
+    # a step (one model call or one tool call) is tried at most this often, whether it raises or its worker dies;
+    # then the run fails. Keeps one bad step from crash-looping every worker.
+    max_step_attempts: int = 3
+    # a tool call still running after this long is abandoned: the agent hears it timed out and carries on. 0 = off
+    tool_timeout_seconds: float = 120
 
     worker_name: str = ""  # shown in the run timeline; empty = <hostname>:<pid>
     demo_mode: bool = False  # shows the "kill worker" button: a worker exits in the middle of a run

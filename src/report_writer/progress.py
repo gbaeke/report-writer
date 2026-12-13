@@ -6,9 +6,10 @@ written to be repeated safely: sections and the report overwrite, and an event s
 
 import os
 import socket
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -98,3 +99,30 @@ class Progress:
             hit = s.execute(stmt.returning(Run.id)).first() is not None
             s.commit()
             return hit
+
+    def begin_step(self, run_id: str, step: str) -> int:
+        """Count one more start of this step and return the count. end_step forgets it again, so only starts that
+        never ended (the worker died) add up."""
+        stmt = text(
+            "UPDATE runs SET step_attempts = step_attempts"
+            " || jsonb_build_object(:step, COALESCE((step_attempts->>:step)::int, 0) + 1)"
+            " WHERE id = :run_id RETURNING (step_attempts->>:step)::int"
+        )
+        with self.session_factory.begin() as s:
+            return s.scalar(stmt, {"run_id": run_id, "step": step}) or 0
+
+    def end_step(self, run_id: str, step: str) -> None:
+        stmt = text("UPDATE runs SET step_attempts = step_attempts - :step WHERE id = :run_id")
+        with self.session_factory.begin() as s:
+            s.execute(stmt, {"run_id": run_id, "step": step})
+
+    def fail(self, run_id: str, reason: str) -> None:
+        """Mark the run failed from a worker. The scheduler's instance then fails by itself: every later step of a
+        failed run is refused (agent.RunStopped)."""
+        with self.session_factory.begin() as s:
+            run = s.get(Run, run_id, with_for_update=True)
+            if run is None or run.status in ("completed", "failed", "cancelled"):
+                return
+            run.status, run.error, run.question, run.question_id = "failed", reason, None, None
+            run.pending_answer, run.finished_at = None, datetime.now(UTC)
+            s.add(RunEvent(run_id=run_id, kind="error", message=reason, worker=self.worker))

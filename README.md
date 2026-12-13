@@ -87,7 +87,9 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
 - The agent is a deep agent **without sub-agents**, limited to its own tools: `write_todos` (the plan),
   `research` (a demo stub), `save_section`, `save_report`, `ask_user` (a LangGraph interrupt).
 - Both starts and resumptions respect `MAX_ACTIVE_RUNS` and `MAX_ACTIVE_RUNS_PER_USER`. The app saves your answer
-  immediately and gives resumptions priority when a slot opens. Model calls are retried on 429s and timeouts.
+  immediately and gives resumptions priority when a slot opens. Model calls are retried on 429s and timeouts;
+  a step is tried at most `MAX_STEP_ATTEMPTS` times, even when it crashes its worker, and a tool call that hangs is
+  abandoned after `TOOL_TIMEOUT_SECONDS`.
 - Each run and its source files become visible together. Duplicate filenames get numbered suffixes.
 - If a revision fails or is cancelled, the last saved version opens with its original charts. The unfinished
   draft stays available separately.

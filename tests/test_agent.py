@@ -1,4 +1,6 @@
-"""The agent in-process with a scripted model: tools, timeline, question and answer, the tool allowlist."""
+"""The agent in-process with a scripted model: tools, timeline, question and answer, the tool allowlist, step limits."""
+
+import time
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -148,3 +150,53 @@ def test_a_stopped_run_takes_no_more_steps(session_factory, progress):
         agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-e"}})
     assert model.offered_tools == []  # the model was never called
     assert events(session_factory, "run-e") == []
+
+
+@pytest.mark.parametrize("crashes", [2, 3])
+def test_a_step_whose_worker_keeps_dying_fails_the_run(settings, session_factory, progress, crashes):
+    """The scheduler hands a step whose worker died to the next worker without counting it. Two starts of the first
+    model call that never ended: the third try still runs. Three: the run fails and the model is never called."""
+    make_run(session_factory, "run-f")
+    with session_factory.begin() as s:
+        s.get_one(Run, "run-f").step_attempts = {"model:1": crashes}  # one message (the brief) before the first call
+    model = scripted([AIMessage("Done.")])
+    agent = build_agent(model, progress, checkpointer=InMemorySaver(), settings=settings)
+    config: RunnableConfig = {"configurable": {"thread_id": "run-f"}}
+
+    if crashes < settings.max_step_attempts:
+        agent.invoke({"messages": [{"role": "user", "content": "x"}]}, config)
+        with session_factory() as s:
+            run = s.get_one(Run, "run-f")
+            assert (run.status, run.step_attempts) == ("running", {})  # a step that ends is forgotten
+        return
+    with pytest.raises(RunStopped):
+        agent.invoke({"messages": [{"role": "user", "content": "x"}]}, config)
+    assert model.offered_tools == []
+    with session_factory() as s:
+        run = s.get_one(Run, "run-f")
+        assert run.status == "failed"
+        assert run.error is not None
+        assert "a model call was started 3 times" in run.error
+    assert events(session_factory, "run-f")[-1][0] == "error"
+
+
+def test_a_tool_that_hangs_is_abandoned_and_the_run_goes_on(settings, session_factory, progress):
+    make_run(session_factory, "run-g")
+
+    def slow_source(query: str) -> str:  # a research service that doesn't answer in time
+        time.sleep(2)
+        return "too late"
+
+    model = scripted([call("research", "c1", query="EV charging"), AIMessage("Done.")])
+    agent = build_agent(
+        model,
+        progress,
+        checkpointer=InMemorySaver(),
+        settings=settings.model_copy(update={"tool_timeout_seconds": 0.2}),
+        research=slow_source,
+    )
+    result = agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-g"}})
+
+    assert tool_results(result)[0].startswith("research did not finish within 0.2 s")
+    assert ("error", "research timed out after 0.2 s") in events(session_factory, "run-g")
+    assert result["messages"][-1].content == "Done."

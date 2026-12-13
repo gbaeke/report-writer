@@ -106,6 +106,8 @@ class Run(Base):
     report_header: Mapped[str | None] = mapped_column(Text)  # title and summary, independent of section revisions
     report: Mapped[str | None] = mapped_column(Text)
     crash_requested: Mapped[bool] = mapped_column(Boolean, default=False)  # demo mode: a worker exits on its next step
+    # steps in progress, with how often each was started: a step a dying worker never finished counts up (agent.py)
+    step_attempts: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

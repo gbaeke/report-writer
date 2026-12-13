@@ -74,3 +74,19 @@ class ScriptedChatModel(GenericFakeChatModel):
 
 def scripted(responses: list[AIMessage]) -> ScriptedChatModel:
     return ScriptedChatModel(messages=iter(responses), offered_tools=[])
+
+
+class FlakyChatModel(ScriptedChatModel):
+    """A scripted model whose first `failures` calls raise, as an unreachable model does once its retries ran out."""
+
+    failures: int = 0
+
+    def _generate(self, *args: Any, **kwargs: Any) -> Any:
+        if self.failures > 0:
+            self.failures -= 1
+            raise RuntimeError("The model is unreachable")
+        return super()._generate(*args, **kwargs)
+
+
+def flaky(responses: list[AIMessage], failures: int) -> FlakyChatModel:
+    return FlakyChatModel(messages=iter(responses), offered_tools=[], failures=failures)

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from durabletask.azuremanaged.client import DurableTaskSchedulerClient
-from langchain_azure_compute.graph import Registration, attach_durability, sdk_options
+from langchain_azure_compute.graph import Limits, Registration, attach_durability, sdk_options
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.store.postgres import PostgresStore
 from psycopg import Connection
@@ -99,8 +99,10 @@ def make_checkpointer(pool: ConnectionPool[Connection[DictRow]]) -> PostgresSave
     return saver
 
 
-def register(graph: Any, checkpointer: PostgresSaver, name: str = GRAPH_NAME) -> Registration:
-    return attach_durability(graph, name=name, checkpointer=checkpointer)
+def register(graph: Any, checkpointer: PostgresSaver, name: str = GRAPH_NAME, attempts: int = 3) -> Registration:
+    """attempts: how often the scheduler tries a step that raises (MAX_STEP_ATTEMPTS). The client side (the API)
+    fixes its limits into each run when it starts it, so give the same value to the API and the workers."""
+    return attach_durability(graph, name=name, checkpointer=checkpointer, limits=Limits(retries=attempts))
 
 
 class DurableRunner:
@@ -151,8 +153,7 @@ class DurableRunner:
             case "COMPLETED":
                 return RunState("completed")
             case "FAILED":
-                details = st.failure_details
-                return RunState("failed", details.message if details else "The run failed.")
+                return RunState("failed", self._failure(instance_id))
             case "TERMINATED":
                 return RunState("cancelled")
         pending = self.client.attach_run(instance_id, thread_id or instance_id).pending_interrupt()
@@ -160,6 +161,15 @@ class DurableRunner:
             return RunState("running")
         value = pending.value if isinstance(pending.value, dict) else {"question": str(pending.value)}
         return RunState("running", question_id=pending.interrupt_id, question=str(value.get("question", "")))
+
+    def _failure(self, instance_id: str) -> str:
+        """Why the instance failed: the innermost error (the step's own), not "Activity task #2 failed". Failure
+        details only come with the payloads, so fetch them only for a failed instance."""
+        st = self.sdk.get_orchestration_state(instance_id, fetch_payloads=True)
+        details = st.failure_details if st else None
+        while details and details.inner_failure:
+            details = details.inner_failure
+        return details.message if details else "The run failed."
 
     def answer(self, instance_id: str, question_id: str, answer: str, thread_id: str | None = None) -> None:
         self.client.attach_run(instance_id, thread_id or instance_id).resume(question_id, answer)

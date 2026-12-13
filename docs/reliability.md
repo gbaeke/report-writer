@@ -55,6 +55,20 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
   timeouts and connection errors, with backoff (OpenAI client, honours `Retry-After`). Tested with 429s, see
   "Test: rate limited by the gateway" below. While the model answers 429, the run page shows "The model is busy"
   and the timeline notes it (at most once per 30 s per run).
+- **A step that fails** (it raises: the model unreachable once its own retries ran out, a PostgreSQL blip, a tool
+  error): the scheduler tries it again after 1 s, up to `MAX_STEP_ATTEMPTS` (3) times in all, then the run fails
+  with the step's own error ("The model is unreachable"), not "The run failed." (`tests/test_durable.py`, fix 1).
+  The API fixes this limit into each run when it starts it: set the same value for the API and the workers.
+- **A step that keeps crashing its worker** (out of memory, a hard crash an input always triggers): the scheduler
+  hands it to the next worker without counting, so before this it crash-looped every worker. The agent now counts
+  every start of a step on the run's row (`runs.step_attempts`) and forgets it when the step ends; only starts whose
+  worker died add up. The next start after `MAX_STEP_ATTEMPTS` of them fails the run with the reason, and the
+  scheduler's instance then fails by itself (every later step of a failed run is refused). A crash before the agent's
+  middleware runs (e.g. while loading a huge checkpoint) is not counted.
+- **A tool that hangs**: a tool call still running after `TOOL_TIMEOUT_SECONDS` (120, 0 = off) is abandoned. The
+  agent gets "did not finish within 120 s and was abandoned" as the tool's result and carries on, and the timeline
+  shows the timeout. The call itself can't be killed (it runs in a daemon thread): it finishes or hangs in the
+  background and its result is dropped; any write it still makes must be safe to repeat, as for every tool.
 - **Tool re-runs after a crash are harmless today**: `save_section` overwrites the same row; `ask_user` asks the
   same question again (same interrupt).
 
@@ -64,12 +78,10 @@ Not tested; from how the app is built and from earlier measurements.
 
 ### Runs that stay "running" or "waiting" for good
 
-1. **A step that crashes every worker.** A context too large for memory, or a bug a particular input always
-   triggers: the scheduler hands the step to the next worker, that one crashes too, and so on. Both workers keep
-   restarting and all other runs stall. Nothing limits how many times one step is retried.
-2. **A tool that hangs.** Model calls have a 120 s timeout (`MODEL_TIMEOUT_SECONDS`); tools have none. A real
-   `research` call that never answers would hang forever; the watchdog now stops the round after `MAX_RUN_MINUTES`.
-   Still open: tool timeouts, so the step itself gives up and the run can carry on.
+1. **A step that crashes every worker.** Mostly handled (`MAX_STEP_ATTEMPTS`, see above). Still open: a crash before
+   the agent's middleware runs, such as while a worker loads a checkpoint too large for its memory.
+2. **A tool that hangs.** Handled (`TOOL_TIMEOUT_SECONDS`, see above). Still open: the abandoned call keeps a thread
+   busy until it ends; many hung calls in one worker would add up.
 3. **An instance stuck in the scheduler** (the scheduler's 4 MB message limit, or anything else that blocks it).
    The scheduler says "running", so the app does too. Handled by the watchdog (the run fails after
    `MAX_RUN_MINUTES`); the stuck instance itself may stay in the scheduler.
@@ -79,9 +91,9 @@ Not tested; from how the app is built and from earlier measurements.
 
 ### Runs that fail when they could recover
 
-6. **Short outages.** Model calls are now retried (see above). What is still open: once the retries run out, or on
-   a PostgreSQL blip during a step, the step fails, and probably the whole run with it. Not yet checked whether the
-   integration retries a failed step. A timeout that is retried can take up to 11 × `MODEL_TIMEOUT_SECONDS`.
+6. **Short outages.** Model calls are retried (see above), and a failed step is tried again up to
+   `MAX_STEP_ATTEMPTS` times, 1 s apart. Still open: an outage longer than that fails the run (no longer backoff on
+   the step level). A model timeout that is retried can take up to 11 × `MODEL_TIMEOUT_SECONDS` per attempt.
 7. **The scheduler loses its state.** The local emulator keeps everything in memory: restarting it makes in-flight
    runs "missing" and the app marks them failed, although their checkpoints are still in PostgreSQL. Resuming them
    under the same id may work (unverified). DTS on Azure doesn't lose state this way.
@@ -161,13 +173,13 @@ incident report takes about a minute.
 
 | # | Fix | Covers | Notes |
 |---|---|---|---|
-| 1 | One test that makes the model fail once, to see what the integration does with a failed step. | 6 | Decides whether fix 2 is needed in our code or is configuration. |
-| 2 | Retry transient errors on the step level too (PostgreSQL, tools); fail the run with a clear error after that. | 6 | Model calls: **done** (`MODEL_MAX_RETRIES`). |
+| 1 | One test that makes the model fail once, to see what the integration does with a failed step. | 6 | **Done**: the integration retries a failed step (3 attempts by default), so fix 2 was configuration. |
+| 2 | Retry transient errors on the step level too (PostgreSQL, tools); fail the run with a clear error after that. | 6 | **Done** (`MAX_STEP_ATTEMPTS`, the step's own error on the run). |
 | 3 | Watchdog in the background check: end runs past a time budget, and mark stalled runs failed instead of only warning. | 2, 3 | **Done** (`MAX_RUN_MINUTES`). |
 | 4 | Step and token budget per run (LangGraph recursion limit, token count from the model's usage data). | 5 | Budget per definition, with a default. |
-| 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | Keeps one bad run from taking down both workers. |
+| 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | **Done** (`MAX_STEP_ATTEMPTS`, `runs.step_attempts`). |
 | 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. |
-| 7 | Timeouts on every tool. | 2 | Required as soon as `research` is real. |
+| 7 | Timeouts on every tool. | 2 | **Done** (`TOOL_TIMEOUT_SECONDS`). |
 | 8 | Show "completed with problems" on the run and in the list when the report is incomplete. | 11 | |
 | 9 | Cap on concurrent runs: queue starts in the app and submit when there is room. | 12 | **Done** (admission). |
 | 10 | Deployment rule: drain runs before a deploy that changes tools or state, or version the graph name. | 8 | Document first; versioning when it bites. |

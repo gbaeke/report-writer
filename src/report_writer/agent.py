@@ -8,11 +8,14 @@ Why no sub-agents: a sub-agent behind deepagents' `task` tool runs inside one to
 over from scratch.
 """
 
+import contextvars
 import math
 import os
 import re
+import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -110,19 +113,36 @@ def run_id_of(config: Any) -> str:
     return str((config or {}).get("configurable", {}).get("thread_id", ""))
 
 
+def no_research(query: str) -> str:
+    """The research source until a real one (web search, Azure AI Search, an MCP server) is connected."""
+    return (
+        f"No live research source is connected in this demo (query: {query!r}). Write from general knowledge, "
+        "keep figures round and mark uncertain ones as estimates."
+    )
+
+
 def build_agent(
     model: BaseChatModel,
     progress: Progress,
     checkpointer: Checkpointer = None,
     files: BackendProtocol | None = None,
+    settings: Settings | None = None,
+    research: Callable[[str], str] = no_research,
 ):
     """The compiled graph. No checkpointer for Durable Task (attach_durability gives it the PostgresSaver); tests
-    running it in-process pass one, which interrupt() needs."""
+    running it in-process pass one, which interrupt() needs. `settings`: the step limits (the worker's; defaults
+    otherwise)."""
 
-    tools = [*_writing_tools(progress), *_round_tools(progress)]
+    tools = [*_writing_tools(progress, research), *_round_tools(progress)]
+    settings = settings or Settings.model_construct()  # the defaults, without reading .env
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         TodoListMiddleware(),
-        RunMiddleware(progress, ALLOWED_TOOLS | (FILE_TOOLS if files else set())),
+        RunMiddleware(
+            progress,
+            ALLOWED_TOOLS | (FILE_TOOLS if files else set()),
+            max_attempts=settings.max_step_attempts,
+            tool_timeout=settings.tool_timeout_seconds,
+        ),
     ]
     return create_deep_agent(
         model=model,
@@ -136,18 +156,22 @@ def build_agent(
 
 
 class RunMiddleware(AgentMiddleware):
-    """Keeps the agent to its tools, writes the timeline, and (demo mode) lets a worker die on request."""
+    """Keeps the agent to its tools, writes the timeline, limits how often a step is tried and how long a tool may
+    take, and (demo mode) lets a worker die on request."""
 
-    def __init__(self, progress: Progress, allowed: set[str] = ALLOWED_TOOLS) -> None:
+    def __init__(
+        self, progress: Progress, allowed: set[str] = ALLOWED_TOOLS, max_attempts: int = 3, tool_timeout: float = 0
+    ) -> None:
         super().__init__()
         self.progress, self.allowed = progress, allowed
+        self.max_attempts, self.tool_timeout = max_attempts, tool_timeout
 
     # --- model calls
-    def _before_model(self, request: ModelRequest) -> tuple[str, ModelRequest]:
+    def _model_step(self, request: ModelRequest) -> tuple[str, str, ModelRequest]:
         run_id = run_id_of(get_config())
-        self._check(run_id)
         tools = [t for t in request.tools if _tool_name(t) in self.allowed]
-        return run_id, request.override(tools=tools)
+        # model calls of one run never overlap; the message count tells them apart (also across revision rounds)
+        return run_id, f"model:{len(request.state.get('messages', []))}", request.override(tools=tools)
 
     def _after_model(self, run_id: str, response: ModelResponse) -> None:
         message = response.result[0] if response.result else None
@@ -156,16 +180,18 @@ class RunMiddleware(AgentMiddleware):
         self.progress.event(run_id, "step", step)
 
     def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> Any:
-        run_id, request = self._before_model(request)
-        response = handler(request)
+        run_id, step, request = self._model_step(request)
+        with self._step(run_id, step, "a model call"):
+            response = handler(request)
         self._after_model(run_id, response)
         return response
 
     async def awrap_model_call(
         self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
     ) -> Any:
-        run_id, request = self._before_model(request)
-        response = await handler(request)
+        run_id, step, request = self._model_step(request)
+        with self._step(run_id, step, "a model call"):
+            response = await handler(request)
         self._after_model(run_id, response)
         return response
 
@@ -175,15 +201,25 @@ class RunMiddleware(AgentMiddleware):
     ) -> ToolMessage | Command[Any]:
         call = request.tool_call
         run_id = run_id_of(request.runtime.config)
-        self._check(run_id)
         if call["name"] not in self.allowed:
             return ToolMessage(f"Tool {call['name']} is not available.", tool_call_id=call["id"] or "", status="error")
         try:
-            result = handler(request)
+            with self._step(run_id, f"tool:{call['id']}", call["name"]):
+                result = self._with_timeout(handler, request)
         except GraphBubbleUp:  # an interrupt (ask_user) is not an error
             raise
         except ToolInvocationError:  # arguments the tool's schema refused: the model gets the reason and retries
             self.progress.event(run_id, "step", f"{call['name']}: arguments refused, the agent corrects them")
+            raise
+        except ToolTimeout:
+            self.progress.event(run_id, "error", f"{call['name']} timed out after {self.tool_timeout:g} s")
+            return ToolMessage(
+                f"{call['name']} did not finish within {self.tool_timeout:g} s and was abandoned. Go on without it, "
+                "or try once more with a simpler request.",
+                tool_call_id=call["id"] or "",
+                status="error",
+            )
+        except RunStopped:
             raise
         except Exception as e:
             self.progress.event(run_id, "error", f"{call['name']} failed: {e}")
@@ -194,20 +230,71 @@ class RunMiddleware(AgentMiddleware):
             self.progress.event(run_id, "plan", f"Plan updated: {done} of {len(todos)} done", {"todos": todos})
         return result
 
-    def _check(self, run_id: str) -> None:
-        """Before every model and tool call: is the run stopped, and (demo) should this worker die now?"""
-        if run_id and self.progress.is_stopped(run_id):
+    @contextmanager
+    def _step(self, run_id: str, step: str, what: str) -> Iterator[None]:
+        """Around every model and tool call: is the run stopped, was this step tried too often, and (demo) should
+        this worker die now?"""
+        if not run_id:
+            yield
+            return
+        if self.progress.is_stopped(run_id):
             # the round was cancelled or stopped by the watchdog, but its instance only learns that when a worker
             # handles the terminate: until then a cut-off step can be handed out again. Don't spend a model call
             # or write to a stopped run for it.
             raise RunStopped(f"Run {run_id} was stopped; skipping this step")
-        if run_id and self.progress.take_crash_request(run_id):
-            self.progress.event(run_id, "warning", f"Demo: worker {self.progress.worker} was killed in mid-run")
-            os._exit(137)  # a hard crash, like a node or container dying: no cleanup, no goodbye to the scheduler
+        # The scheduler retries a step that raises (Limits.retries), but hands a step whose worker died to the next
+        # worker without counting. Count those here: a start that never ended is one whose worker died.
+        attempt = self.progress.begin_step(run_id, step)
+        try:
+            if attempt > self.max_attempts:
+                self.progress.fail(
+                    run_id,
+                    f"Stopped: {what} was started {attempt - 1} times and its worker stopped every time "
+                    "(MAX_STEP_ATTEMPTS). Something in this step brings the worker down, such as running out of "
+                    "memory.",
+                )
+                raise RunStopped(f"Run {run_id}: {step} was tried too often")
+            if self.progress.take_crash_request(run_id):
+                self.progress.event(run_id, "warning", f"Demo: worker {self.progress.worker} was killed in mid-run")
+                os._exit(137)  # a hard crash, like a node or container dying: no cleanup, no goodbye to the scheduler
+            yield
+        finally:
+            self.progress.end_step(run_id, step)
+
+    def _with_timeout(
+        self, handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]], request: ToolCallRequest
+    ) -> ToolMessage | Command[Any]:
+        """Run the tool in a thread and stop waiting after tool_timeout. A thread can't be killed: an abandoned
+        call finishes (or hangs) in the background and its result is dropped. Tools are safe to run twice anyway,
+        and the daemon thread never holds up the worker's exit."""
+        if self.tool_timeout <= 0:
+            return handler(request)
+        context = contextvars.copy_context()  # the graph's config (run id, interrupt()) lives in context variables
+        outcome: dict[str, Any] = {}
+        done = threading.Event()
+
+        def run() -> None:
+            try:
+                outcome["result"] = context.run(handler, request)
+            except BaseException as e:  # handed to the caller's thread below
+                outcome["error"] = e
+            finally:
+                done.set()
+
+        threading.Thread(target=run, name=f"tool-{request.tool_call['name']}", daemon=True).start()
+        if not done.wait(self.tool_timeout):
+            raise ToolTimeout
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["result"]
 
 
 class RunStopped(RuntimeError):
-    """A step of a run that was already stopped (cancelled, or failed by the watchdog)."""
+    """A step of a run that was already stopped (cancelled, failed by the watchdog, or tried too often)."""
+
+
+class ToolTimeout(Exception):
+    """A tool call that ran longer than TOOL_TIMEOUT_SECONDS."""
 
 
 def _tool_name(t: Any) -> str:
@@ -253,17 +340,13 @@ def _describe(call: Any) -> str:
     return describe(call.get("args") or {}) if describe else f"Calling {call['name']}"
 
 
-def _writing_tools(progress: Progress) -> list[Any]:
+def _writing_tools(progress: Progress, source: Callable[[str], str]) -> list[Any]:
     """Research, sections and charts."""
 
     @tool
     def research(query: str) -> str:
         """Look up background material for one section of the report."""
-        # Demo stub. In production: a real search (web, Azure AI Search, an MCP server) that returns sources.
-        return (
-            f"No live research source is connected in this demo (query: {query!r}). Write from general knowledge, "
-            "keep figures round and mark uncertain ones as estimates."
-        )
+        return source(query)
 
     @tool
     def save_section(index: int, title: str, markdown: str, runtime: ToolRuntime) -> str:

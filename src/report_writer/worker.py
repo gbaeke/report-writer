@@ -32,8 +32,9 @@ def main() -> None:
     progress = Progress(sessionmaker(engine, expire_on_commit=False), settings.worker_name)
     pool = checkpoint_pool(settings)
     model = make_model(settings, ThrottleReporter(progress))
-    agent = build_agent(model, progress, files=RunFiles(make_store(pool)))  # each run's files, in PostgreSQL
-    registration = register(agent, make_checkpointer(pool))
+    files = RunFiles(make_store(pool))  # each run's files, in PostgreSQL
+    agent = build_agent(model, progress, files=files, settings=settings)
+    registration = register(agent, make_checkpointer(pool), attempts=settings.max_step_attempts)
 
     worker = DurableTaskSchedulerWorker(**dts_options(settings))
     registration.register(worker)
