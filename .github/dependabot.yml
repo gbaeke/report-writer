@@ -7,6 +7,12 @@ updates:
     schedule: { interval: weekly }
     groups:
       python-minor: { update-types: [minor, patch] }
+    ignore:
+      # hold: langchain-azure-compute 0.2.0 (the Durable Task integration) needs langgraph <1.3, and deepagents
+      # 0.7.49+ needs langgraph >=1.3.2, so neither can move. Lift this once a langchain-azure-compute release
+      # supports langgraph 1.3, after tests/test_durable.py passes on the emulator (CLAUDE.md, durable agent rules).
+      - dependency-name: deepagents
+      - dependency-name: langgraph
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }

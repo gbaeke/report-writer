@@ -81,3 +81,5 @@ uv add PKG / uv add --dev PKG     # never pip; never edit uv.lock by hand
   - Never let the agent's files live in the agent state (deepagents' default backend): that bloats every checkpoint.
   - Keep `GRAPH_NAME` and the tool set stable while runs are in flight; use the adapter's `version=` when they change.
   - Pin and test upgrades of `langchain-azure-compute` (preview) and `deepagents` with `tests/test_durable.py`.
+    Dependabot holds `deepagents` and `langgraph` until `langchain-azure-compute` supports langgraph 1.3
+    (`.github/dependabot.yml`); lift the hold with that upgrade.
