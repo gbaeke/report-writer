@@ -83,27 +83,29 @@ export function RunPage() {
             {timeAgo(r.created_at)} · {r.id}
           </p>
         </div>
-        <StatusBadge status={r.status} />
-        {active && r.queue_position == null && info.data?.demo_mode && me?.user.is_admin && (
-          <button
-            className="btn-ghost"
-            onClick={() => kill.mutate(path)}
-            disabled={kill.isPending || r.status === 'waiting'}
-            title="Demo: the worker that runs the next step exits hard; the other worker carries on"
-          >
-            <Skull className="size-4" /> Kill worker
-          </button>
-        )}
-        {active && (
-          <button className="btn-ghost" onClick={() => cancel.mutate(path)} disabled={cancel.isPending}>
-            Cancel
-          </button>
-        )}
-        {(finished || stuckCancel) && (
-          <button className="btn-danger" onClick={() => remove.mutate(path)} disabled={remove.isPending}>
-            <Trash2 className="size-4" /> Delete
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          <StatusBadge status={r.status} />
+          {active && r.queue_position == null && info.data?.demo_mode && me?.user.is_admin && (
+            <button
+              className="btn-ghost"
+              onClick={() => kill.mutate(path)}
+              disabled={kill.isPending || r.status === 'waiting'}
+              title="Demo: the worker that runs the next step exits hard; the other worker carries on"
+            >
+              <Skull className="size-4" /> Kill worker
+            </button>
+          )}
+          {active && (
+            <button className="btn-ghost" onClick={() => cancel.mutate(path)} disabled={cancel.isPending}>
+              Cancel
+            </button>
+          )}
+          {(finished || stuckCancel) && (
+            <button className="btn-danger" onClick={() => remove.mutate(path)} disabled={remove.isPending}>
+              <Trash2 className="size-4" /> Delete
+            </button>
+          )}
+        </div>
       </header>
 
       {r.status === 'waiting' && r.question && <QuestionCard runId={r.id} question={r.question} onAnswered={update} />}
