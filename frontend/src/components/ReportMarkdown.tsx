@@ -5,7 +5,7 @@ import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 /** What a table or a chart needs to know to offer "comment on this", and which run/version its charts come from. */
-export type CommentTarget = { target: 'table' | 'chart'; element: HTMLElement; ref?: string }
+export type CommentTarget = { target: 'section' | 'table' | 'chart'; element: HTMLElement; ref?: string }
 
 type ReportContext = {
   runId: string
@@ -68,7 +68,27 @@ function Image({ src, alt }: { src?: string | Blob; alt?: string }) {
   return <Chart name={src.slice('chart:'.length)} caption={alt ?? ''} />
 }
 
-const COMPONENTS = { img: Image, table: Table }
+/** A section heading (the numbered sections and the executive summary): comment on the whole section. The button
+ * sits inside the heading and has no text, so text anchoring and the section numbering are unaffected. */
+function SectionHeading({ children }: { children?: ReactNode }) {
+  const { onComment } = useContext(Ctx)
+  return (
+    <h2 className="group relative pr-9" data-review="section">
+      {children}
+      {onComment && (
+        <CommentButton
+          label="Comment on this whole section"
+          onClick={(button) => {
+            const heading = button.parentElement as HTMLElement
+            onComment({ target: 'section', element: heading, ref: heading.textContent ?? '' })
+          }}
+        />
+      )}
+    </h2>
+  )
+}
+
+const COMPONENTS = { img: Image, table: Table, h2: SectionHeading }
 
 /** A chart inlined (not an <img>), so its per-mark tooltips work. The SVG comes from our own renderer, which escapes
  * every text it puts in. */

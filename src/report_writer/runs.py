@@ -554,6 +554,8 @@ def _where(c: Comment, titles: dict[int, str]) -> str:
         else "the report"
     )
     match c.target:
+        case "section":
+            return f"{section}, as a whole"
         case "chart":
             return f'chart "{c.target_ref}" (in {section})'
         case "table":

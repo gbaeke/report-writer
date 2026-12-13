@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, Download, MessageSquare, Pencil, RefreshCw, Table2, Trash2, X } from 'lucide-react'
+import { BarChart3, Download, Heading, MessageSquare, Pencil, RefreshCw, Table2, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { toast } from 'sonner'
 import {
@@ -102,7 +102,7 @@ export function Review({ run }: { run: RunDetail }) {
     const anchor: Anchor = {
       target,
       section: sectionOf(root, element),
-      target_ref: target === 'chart' ? (ref ?? '') : String(tableNo),
+      target_ref: target === 'table' ? String(tableNo) : (ref ?? ''),
     }
     setDraft({ anchor, x: rect.left + 16, y: Math.min(rect.top + 40, window.innerHeight - 220), element })
   }
@@ -187,8 +187,8 @@ export function Review({ run }: { run: RunDetail }) {
         </h2>
         {latest && shown.length === 0 && (
           <p className="text-sm text-fg-muted">
-            Select text to comment on it, also inside a table. Tables and charts have a comment button on hover. Then
-            update the report: the agent revises it and answers every comment.
+            Select text to comment on it, also inside a table. Section headings, tables and charts have a comment button
+            on hover. Then update the report: the agent revises it and answers every comment.
           </p>
         )}
         {!latest && shown.length === 0 && <p className="text-sm text-fg-muted">No comments on this version.</p>}
@@ -268,19 +268,14 @@ function CommentCard({
   const onError = (err: unknown) => toast.error(errorMessage(err))
   const edit = useMutation({ ...editCommentMutation(), onSuccess: () => (setEditing(false), void refresh()), onError })
   const remove = useMutation({ ...deleteCommentMutation(), onSuccess: () => void refresh(), onError })
-  const Icon = c.target === 'chart' ? BarChart3 : c.target === 'table' ? Table2 : MessageSquare
+  const Icon =
+    c.target === 'chart' ? BarChart3 : c.target === 'table' ? Table2 : c.target === 'section' ? Heading : MessageSquare
 
   return (
     <li className={cn('rounded-md border border-border p-2 text-sm', active && 'border-warn')}>
       <button className="flex w-full items-start gap-1.5 text-left text-xs text-fg-muted" onClick={onJump}>
         <Icon className="mt-0.5 size-3.5 shrink-0" />
-        <span className="line-clamp-2">
-          {c.target === 'text'
-            ? `“${c.quote}”`
-            : c.target === 'chart'
-              ? `Chart ${c.target_ref}`
-              : `Table ${c.target_ref}`}
-        </span>
+        <span className="line-clamp-2">{targetLabel(c)}</span>
       </button>
       {editing ? (
         <div className="mt-1 space-y-1">
@@ -342,12 +337,7 @@ function CommentBox({
   const [body, setBody] = useState('')
   const left = Math.min(Math.max(8, draft.x), window.innerWidth - 336)
   const top = Math.min(draft.y + 8, window.innerHeight - 200)
-  const what =
-    draft.anchor.target === 'text'
-      ? `“${(draft.anchor.quote ?? '').slice(0, 80)}${(draft.anchor.quote ?? '').length > 80 ? '…' : ''}”`
-      : draft.anchor.target === 'chart'
-        ? `Chart ${draft.anchor.target_ref}`
-        : `Table ${draft.anchor.target_ref}`
+  const what = targetLabel(draft.anchor, 80)
   return (
     <div
       className="card fixed z-50 w-80 space-y-2 p-3 shadow-xl"
@@ -461,7 +451,29 @@ function common(a: string, b: string, fromEnd: boolean) {
   return n
 }
 
+/** How a comment's spot reads in the panel and the comment box. */
+function targetLabel(c: Anchor, max = 0) {
+  const quote = c.quote ?? ''
+  switch (c.target) {
+    case 'text':
+      return `“${max && quote.length > max ? `${quote.slice(0, max)}…` : quote}”`
+    case 'section':
+      return `Section: ${c.target_ref}`
+    case 'chart':
+      return `Chart ${c.target_ref}`
+    default:
+      return `Table ${c.target_ref}`
+  }
+}
+
 function targetElement(root: HTMLElement, c: CommentOut): HTMLElement | null {
+  if (c.target === 'section') {
+    return (
+      [...root.querySelectorAll<HTMLElement>('[data-review=section]')].find(
+        (h) => (h.textContent ?? '') === c.target_ref,
+      ) ?? null
+    )
+  }
   if (c.target === 'chart') return root.querySelector(`[data-chart="${CSS.escape(c.target_ref ?? '')}"]`)
   return (root.querySelectorAll('[data-review=table]')[Number(c.target_ref) - 1] as HTMLElement) ?? null
 }

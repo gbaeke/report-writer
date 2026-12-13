@@ -182,7 +182,7 @@ class Comment(Base):
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
     version: Mapped[int] = mapped_column(Integer)
     section: Mapped[int | None] = mapped_column(Integer)  # 0: title and executive summary; None: unknown
-    target: Mapped[str] = mapped_column(String(10))  # text, table or chart
+    target: Mapped[str] = mapped_column(String(10))  # text, section, table or chart
     target_ref: Mapped[str] = mapped_column(String(80), default="")  # table: its number in the report; chart: name
     quote: Mapped[str] = mapped_column(Text, default="")
     prefix: Mapped[str] = mapped_column(String(200), default="")

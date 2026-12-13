@@ -63,7 +63,7 @@ export type CommentIn = {
     /**
      * Target
      */
-    target: 'text' | 'table' | 'chart';
+    target: 'text' | 'section' | 'table' | 'chart';
     /**
      * Target Ref
      */
@@ -97,7 +97,7 @@ export type CommentOut = {
     /**
      * Target
      */
-    target: 'text' | 'table' | 'chart';
+    target: 'text' | 'section' | 'table' | 'chart';
     /**
      * Target Ref
      */

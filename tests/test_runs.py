@@ -644,3 +644,16 @@ def test_a_failed_revision_can_be_retried(client, runner, run, session_factory):
     assert "18%" in client.get(f"{path}/versions/2").json()["report"]
     assert client.delete(path).status_code == 204
     assert runner.purged == [rid, f"{rid}-r2", f"{rid}-r2-a2"]  # every attempt's instance
+
+
+def test_a_comment_on_a_whole_section(client, runner, run, session_factory):
+    rid, path = run["id"], f"/api/runs/{run['id']}"
+    progress = Progress(session_factory)
+    progress.save_section(rid, 2, "Customers", "Satisfaction rose.")
+    progress.save_report(rid, "EV", "- Growing")
+    runner.states[rid] = RunState("completed")
+    client.get(path)
+    body = {"section": 2, "target": "section", "target_ref": "2. Customers", "body": "Make this section shorter."}
+    assert client.post(f"{path}/comments", json=body).status_code == 201
+    client.post(f"{path}/revise")
+    assert 'section 2 "Customers", as a whole: Make this section shorter.' in runner.started[f"{rid}-r2"]

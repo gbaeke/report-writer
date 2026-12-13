@@ -100,8 +100,8 @@ class RunFileContent(RunFileOut):
 
 class CommentIn(BaseModel):
     section: int | None = Field(default=None, ge=0)  # 0: title and executive summary
-    target: Literal["text", "table", "chart"]
-    target_ref: str = Field(default="", max_length=80)  # table: its number in the report; chart: its name
+    target: Literal["text", "section", "table", "chart"]  # section: the whole section, from its heading
+    target_ref: str = Field(default="", max_length=80)  # table: its number; chart: its name; section: its heading
     quote: str = Field(default="", max_length=2000)  # text: the selected words
     prefix: str = Field(default="", max_length=200)  # a few words before and after, to find a repeated phrase
     suffix: str = Field(default="", max_length=200)
