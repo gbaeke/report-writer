@@ -34,7 +34,7 @@ def main() -> None:
     model = make_model(settings, ThrottleReporter(progress))
     files = RunFiles(make_store(pool))  # each run's files, in PostgreSQL
     agent = build_agent(model, progress, files=files, settings=settings)
-    registration = register(agent, make_checkpointer(pool), attempts=settings.max_step_attempts)
+    registration = register(agent, make_checkpointer(pool), settings=settings)
 
     worker = DurableTaskSchedulerWorker(**dts_options(settings))
     registration.register(worker)

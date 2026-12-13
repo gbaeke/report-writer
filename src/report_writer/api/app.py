@@ -98,7 +98,7 @@ def _durable_runner(settings: Settings, session_factory: sessionmaker) -> tuple[
     pool = checkpoint_pool(settings)
     checkpointer, store = make_checkpointer(pool), make_store(pool)
     agent = build_agent(make_model(settings), Progress(session_factory, "api"), files=RunFiles(store))
-    registration = register(agent, checkpointer, attempts=settings.max_step_attempts)
+    registration = register(agent, checkpointer, settings=settings)
     sdk = DurableTaskSchedulerClient(**dts_options(settings))
 
     def close() -> None:

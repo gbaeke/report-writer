@@ -261,19 +261,21 @@ def test_a_revision_continues_the_same_conversation(settings, session_factory):
 def test_a_failing_step_is_retried_then_fails_the_run(settings, session_factory, failures):
     """A step that raises (the model unreachable once its own retries ran out) is tried MAX_STEP_ATTEMPTS times by
     the scheduler. Within that it recovers; beyond it the run fails with the step's own error."""
-    settings = settings.model_copy(update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test"})
+    settings = settings.model_copy(
+        update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test", "max_step_attempts": 2}
+    )
     progress = Progress(session_factory, "e2e-worker")
     model = flaky([call("save_report", "c1", title="EV", summary="- One"), AIMessage("Done.")], failures)
     graph_name = f"e2e_{uuid.uuid4().hex[:8]}"
     pool = checkpoint_pool(settings)
     checkpointer = make_checkpointer(pool)
     worker = DurableTaskSchedulerWorker(**dts_options(settings))
-    register(build_agent(model, progress), checkpointer, graph_name, attempts=2).register(worker)
+    register(build_agent(model, progress), checkpointer, graph_name, settings).register(worker)
     worker.start()
     sdk = DurableTaskSchedulerClient(**dts_options(settings))
     try:
         # the client side fixes the limits into the run at its start: the API's MAX_STEP_ATTEMPTS is the one that counts
-        client_side = register(build_agent(scripted([]), progress), checkpointer, graph_name, attempts=2)
+        client_side = register(build_agent(scripted([]), progress), checkpointer, graph_name, settings)
         runner = DurableRunner(client_side, sdk, checkpointer)
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         with session_factory() as s:
@@ -287,6 +289,43 @@ def test_a_failing_step_is_retried_then_fails_the_run(settings, session_factory,
         else:
             assert (state.status, state.error) == ("failed", "The model is unreachable")
             assert model.failures == 0  # tried exactly twice
+        runner.delete(run_id)
+    finally:
+        worker.stop()
+        sdk.close()
+        pool.close()
+
+
+def test_a_looping_agent_is_stopped_at_the_step_limit(settings, session_factory):
+    """An agent that keeps working without finishing fails at MAX_RUN_STEPS, with a reason the user understands."""
+    settings = settings.model_copy(
+        update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test", "max_run_steps": 8}
+    )
+    progress = Progress(session_factory, "e2e-worker")
+    todos = [{"content": "Section 1", "status": "in_progress"}]
+    model = scripted([call("write_todos", f"c{i}", todos=todos) for i in range(20)])
+    graph_name = f"e2e_{uuid.uuid4().hex[:8]}"
+    pool = checkpoint_pool(settings)
+    checkpointer = make_checkpointer(pool)
+    worker = DurableTaskSchedulerWorker(**dts_options(settings))
+    register(build_agent(model, progress), checkpointer, graph_name, settings).register(worker)
+    worker.start()
+    sdk = DurableTaskSchedulerClient(**dts_options(settings))
+    try:
+        client_side = register(build_agent(scripted([]), progress), checkpointer, graph_name, settings)
+        runner = DurableRunner(client_side, sdk, checkpointer)
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
+        with session_factory() as s:
+            s.add(Run(id=run_id, definition={}, title="t", status="running", submitted_at=datetime.now(UTC)))
+            s.commit()
+        runner.start(run_id, "Write it.")
+        state = wait_for(lambda: runner.state(run_id), lambda st: st.status != "running")
+
+        assert state.status == "failed"
+        assert (
+            state.error
+            == "Stopped: this round took 8 steps without finishing (MAX_RUN_STEPS). The agent may be looping."
+        )
         runner.delete(run_id)
     finally:
         worker.stop()

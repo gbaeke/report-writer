@@ -65,6 +65,10 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
   worker died add up. The next start after `MAX_STEP_ATTEMPTS` of them fails the run with the reason, and the
   scheduler's instance then fails by itself (every later step of a failed run is refused). A crash before the agent's
   middleware runs (e.g. while loading a huge checkpoint) is not counted.
+- **An agent that loops** (keeps planning or revising, never calls `save_report`): a round fails after
+  `MAX_RUN_STEPS` (300) durable steps, with "this round took 300 steps without finishing (MAX_RUN_STEPS)". A model
+  call takes about 3 steps (the call, its middleware, its tool batch); the largest reports so far took about 110.
+  The integration's `Limits.max_steps`, fixed into each run by the API at its start (`tests/test_durable.py`).
 - **A tool that hangs**: a tool call still running after `TOOL_TIMEOUT_SECONDS` (120, 0 = off) is abandoned. The
   agent gets "did not finish within 120 s and was abandoned" as the tool's result and carries on, and the timeline
   shows the timeout. The call itself can't be killed (it runs in a daemon thread): it finishes or hangs in the
@@ -86,11 +90,8 @@ Not tested; from how the app is built and from earlier measurements.
    The scheduler says "running", so the app does too. Handled by the watchdog (the run fails after
    `MAX_RUN_MINUTES`); the stuck instance itself may stay in the scheduler.
 4. **A question nobody answers.** The run waits indefinitely: no deadline, reminder or default answer.
-5. **The agent loops without finishing.** It keeps revising or planning and never calls `save_report`. There is no
-   limit on steps or tokens per run. The watchdog caps the time per round; a step or token budget is still open.
-
-### Runs that fail when they could recover
-
+5. **The agent loops without finishing.** Handled by step count: a round fails after `MAX_RUN_STEPS` (300) durable
+   steps, about 90 model calls, with "this round took 300 steps without finishing". Still open: a token budget.
 6. **Short outages.** Model calls are retried (see above), and a failed step is tried again up to
    `MAX_STEP_ATTEMPTS` times, 1 s apart. Still open: an outage longer than that fails the run (no longer backoff on
    the step level). A model timeout that is retried can take up to 11 × `MODEL_TIMEOUT_SECONDS` per attempt.
@@ -176,7 +177,7 @@ incident report takes about a minute.
 | 1 | One test that makes the model fail once, to see what the integration does with a failed step. | 6 | **Done**: the integration retries a failed step (3 attempts by default), so fix 2 was configuration. |
 | 2 | Retry transient errors on the step level too (PostgreSQL, tools); fail the run with a clear error after that. | 6 | **Done** (`MAX_STEP_ATTEMPTS`, the step's own error on the run). |
 | 3 | Watchdog in the background check: end runs past a time budget, and mark stalled runs failed instead of only warning. | 2, 3 | **Done** (`MAX_RUN_MINUTES`). |
-| 4 | Step and token budget per run (LangGraph recursion limit, token count from the model's usage data). | 5 | Budget per definition, with a default. |
+| 4 | Step and token budget per run (LangGraph recursion limit, token count from the model's usage data). | 5 | **Done** for steps (`MAX_RUN_STEPS`, the integration's `Limits.max_steps`); tokens still open. |
 | 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | **Done** (`MAX_STEP_ATTEMPTS`, `runs.step_attempts`). |
 | 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. |
 | 7 | Timeouts on every tool. | 2 | **Done** (`TOOL_TIMEOUT_SECONDS`). |

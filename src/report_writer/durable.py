@@ -6,6 +6,7 @@ PostgresSaver, never in DTS payloads: the adapter's default in-memory mode loses
 and can outgrow the scheduler's 4 MB message limit.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -23,6 +24,8 @@ from .config import Settings
 
 GRAPH_NAME = "report_writer"  # keep it stable: runs in flight are registered under it
 CHECKPOINT_SETUP_LOCK = 0x636B70  # one PostgresSaver.setup() at a time when several workers start together
+
+STEP_LIMIT = re.compile(r"step limit (\d+) reached")  # the integration's RunError for Limits.max_steps
 
 RuntimeStatus = Literal["running", "completed", "failed", "cancelled", "missing"]
 
@@ -99,10 +102,15 @@ def make_checkpointer(pool: ConnectionPool[Connection[DictRow]]) -> PostgresSave
     return saver
 
 
-def register(graph: Any, checkpointer: PostgresSaver, name: str = GRAPH_NAME, attempts: int = 3) -> Registration:
-    """attempts: how often the scheduler tries a step that raises (MAX_STEP_ATTEMPTS). The client side (the API)
-    fixes its limits into each run when it starts it, so give the same value to the API and the workers."""
-    return attach_durability(graph, name=name, checkpointer=checkpointer, limits=Limits(retries=attempts))
+def register(
+    graph: Any, checkpointer: PostgresSaver, name: str = GRAPH_NAME, settings: Settings | None = None
+) -> Registration:
+    """Limits from the settings: how often the scheduler tries a step that raises (MAX_STEP_ATTEMPTS) and how many
+    steps a round may take (MAX_RUN_STEPS). The client side (the API) fixes its limits into each run when it starts
+    it, so give the API and the workers the same values."""
+    settings = settings or Settings.model_construct()  # the defaults, without reading .env
+    limits = Limits(retries=settings.max_step_attempts, max_steps=settings.max_run_steps)
+    return attach_durability(graph, name=name, checkpointer=checkpointer, limits=limits)
 
 
 class DurableRunner:
@@ -169,7 +177,14 @@ class DurableRunner:
         details = st.failure_details if st else None
         while details and details.inner_failure:
             details = details.inner_failure
-        return details.message if details else "The run failed."
+        if not details:
+            return "The run failed."
+        if limit := STEP_LIMIT.fullmatch(details.message):
+            return (
+                f"Stopped: this round took {limit[1]} steps without finishing (MAX_RUN_STEPS). "
+                "The agent may be looping."
+            )
+        return details.message
 
     def answer(self, instance_id: str, question_id: str, answer: str, thread_id: str | None = None) -> None:
         self.client.attach_run(instance_id, thread_id or instance_id).resume(question_id, answer)

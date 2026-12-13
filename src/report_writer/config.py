@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     max_step_attempts: int = 3
     # a tool call still running after this long is abandoned: the agent hears it timed out and carries on. 0 = off
     tool_timeout_seconds: float = 120
+    # durable steps per round before the run fails: a model call takes about 3 (the call, its middleware, its tools).
+    # The largest reports so far took about 110. Stops an agent that loops without finishing.
+    max_run_steps: int = 300
 
     worker_name: str = ""  # shown in the run timeline; empty = <hostname>:<pid>
     demo_mode: bool = False  # shows the "kill worker" button: a worker exits in the middle of a run
