@@ -41,8 +41,9 @@ services:
   # Durable Task Scheduler emulator: gRPC on 54632, dashboard on http://localhost:54633 (task hub report-writer).
   # It keeps its state in memory: removing the container forgets every run (the database keeps the app's view).
   dts:
-    # pinned: latest changes without a new tag. Keep CI on the same tag; scripts/versions.sh shows newer ones
-    image: mcr.microsoft.com/dts/dts-emulator:v0.0.9
+    # pinned by digest: the version tags stopped in 2025 and only latest moves. Keep CI on the same digest;
+    # scripts/versions.sh says when latest has moved on. Recreating this container forgets every orchestration.
+    image: mcr.microsoft.com/dts/dts-emulator:latest@sha256:e85c1dff91544917c64bba4c8084444106d62e842f190b5c1fa0f5ecfcf046a3
     environment:
       DTS_TASK_HUB_NAMES: report-writer,report-writer-test  # the second one for tests/test_durable.py
     ports: ["127.0.0.1:54632:8080", "127.0.0.1:54633:8082"]

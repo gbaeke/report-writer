@@ -31,9 +31,13 @@ printf '%-12s %-28s %s\n' "python" "$(cat .python-version), Dockerfile" "$(lates
 printf '%-12s %-28s %s\n' "node" "$(grep -o 'node:[0-9]*' Dockerfile | head -1)" "$(latest_cycle nodejs lts) (newest LTS)"
 printf '%-12s %-28s %s\n' "postgresql" "$(grep -o 'postgres:[0-9]*' compose.yaml | head -1)" "$(latest_cycle postgresql) (keep compose.yaml, CI and infra/main.bicep on one major)"
 
-emulator=$(curl -s https://mcr.microsoft.com/v2/dts/dts-emulator/tags/list 2>/dev/null \
-  | python3 -c 'import json, sys; print(max((t for t in json.load(sys.stdin)["tags"] if t.count(".") == 2 and "-" not in t), key=lambda t: tuple(map(int, t[1:].split(".")))))' 2>/dev/null || echo "?")
-printf '%-12s %-28s %s\n' "dts" "$(grep -o 'dts-emulator:[^ ]*' compose.yaml | head -1)" "$emulator (keep compose.yaml and CI on one tag; run tests/test_durable.py)"
+# the emulator's version tags stopped in 2025: only latest moves, so it is pinned by digest. Newer if they differ.
+pinned=$(grep -o 'dts-emulator:latest@sha256:[0-9a-f]*' compose.yaml | head -1)
+newest=$(curl -sI -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json" \
+  https://mcr.microsoft.com/v2/dts/dts-emulator/manifests/latest | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}')
+[ "${pinned#*@}" = "$newest" ] && state="current" || state="latest is now ${newest:-?}"
+printf '%-12s %-28s %s\n' "dts" "latest@${pinned#*@sha256:}" "$state" | cut -c1-140
+printf '%-12s %s\n' "" "(keep compose.yaml and CI on one digest; run tests/test_durable.py before moving)"
 
 step "GitHub Actions"
 grep -ho 'uses: [^ ]*' .github/workflows/*.yml | sort -u | while read -r _ action; do

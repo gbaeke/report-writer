@@ -19,7 +19,7 @@ jobs:
           --health-cmd "pg_isready -U report_writer" --health-interval 2s --health-timeout 5s --health-retries 20
       # the Durable Task Scheduler emulator: tests/test_durable.py runs the agent on it (skipped without it)
       dts:
-        image: mcr.microsoft.com/dts/dts-emulator:v0.0.9
+        image: mcr.microsoft.com/dts/dts-emulator:latest@sha256:e85c1dff91544917c64bba4c8084444106d62e842f190b5c1fa0f5ecfcf046a3
         env:
           DTS_TASK_HUB_NAMES: report-writer-test
         ports: ["54632:8080"]
