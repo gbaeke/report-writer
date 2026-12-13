@@ -44,7 +44,9 @@ def create_app(
             app.state.runner = runner
         try:
             if runner is None:
-                monitor = asyncio.create_task(follow_runs(app.state.session_factory, app.state.runner, stop))
+                monitor = asyncio.create_task(
+                    follow_runs(app.state.session_factory, app.state.runner, runs.limits(settings), stop)
+                )
             yield
         finally:
             if monitor:

@@ -1,9 +1,14 @@
-"""Run lifecycle: start, follow (the scheduler is the truth for status), answer, cancel. The routers stay thin."""
+"""Run lifecycle: start, admit, follow (the scheduler is the truth for status), answer, cancel. The routers stay thin.
+
+Admission: a new run is "queued" in PostgreSQL first and handed to the scheduler (submitted_at) only while there is
+room: at most `max_active_runs` in total and `max_active_runs_per_user` per user, oldest first. The rest wait here,
+not in the scheduler, so a burst of starts doesn't become a burst of model calls (and 429s)."""
 
 import asyncio
 import logging
 import uuid
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,6 +21,7 @@ from .models import ReportDefinition, Run, RunEvent
 
 log = logging.getLogger(__name__)
 START_GRACE = timedelta(seconds=30)
+ADMIT_LOCK = 7_301_442  # pg advisory lock: one admission at a time across API replicas
 TERMINAL = {"completed", "failed", "cancelled"}
 DEFINITION_FIELDS = (
     "name",
@@ -63,8 +69,19 @@ def add_event(session: Session, run: Run, kind: str, message: str) -> None:
     session.add(RunEvent(run_id=run.id, kind=kind, message=message, worker="api"))
 
 
+@dataclass(frozen=True)
+class Limits:
+    total: int
+    per_user: int
+
+
 def start_run(
-    session: Session, runner: Runner, definition: ReportDefinition, owner: str = "demo", owner_name: str = ""
+    session: Session,
+    runner: Runner,
+    definition: ReportDefinition,
+    limits: Limits,
+    owner: str = "demo",
+    owner_name: str = "",
 ) -> Run:
     data = snapshot(definition)
     run = Run(
@@ -78,18 +95,51 @@ def start_run(
     )
     session.add(run)
     add_event(session, run, "status", "Queued")
-    session.commit()  # persist the intent before dispatch; reconciliation recovers interrupted starts
-    lock_run(session, run)
-    if run.status != "queued":
-        return run
-    try:
-        runner.start(run.id, brief(data))
-    except Exception as e:
-        finish(session, run, "failed", f"Could not start the run: {e}")
-        session.commit()
-        raise ApiError("start_failed", f"Could not start the run: {e}", 502) from e
     session.commit()
+    admit(session, runner, limits)
+    session.refresh(run)
+    if run.status == "failed":
+        raise ApiError("start_failed", run.error or "Could not start the run", 502)
     return run
+
+
+def admit(session: Session, runner: Runner, limits: Limits) -> None:
+    """Hand queued runs to the scheduler while there is room. Called on every start and by the background sweep."""
+    session.execute(select(func.pg_advisory_xact_lock(ADMIT_LOCK)))
+    # a run takes a slot from submission until it ends; waiting for an answer uses no worker and no model
+    busy = Run.status.in_(("running", "cancelling")) | ((Run.status == "queued") & Run.submitted_at.is_not(None))
+    counts = session.execute(select(Run.owner, func.count()).where(busy).group_by(Run.owner))
+    per_user: dict[str, int] = dict(counts.all())
+    free = limits.total - sum(per_user.values())
+    picked: list[Run] = []
+    if free > 0:
+        waiting = select(Run).where(Run.status == "queued", Run.submitted_at.is_(None)).order_by(Run.created_at)
+        for run in session.scalars(waiting.with_for_update(skip_locked=True)):
+            if len(picked) == free:
+                break
+            if per_user.get(run.owner, 0) < limits.per_user:
+                per_user[run.owner] = per_user.get(run.owner, 0) + 1
+                run.submitted_at = datetime.now(UTC)
+                picked.append(run)
+    session.commit()  # marked before the call: if we stop in between, recover_missing submits it after START_GRACE
+    for run in picked:
+        try:
+            runner.start(run.id, brief(run.definition))
+        except Exception as e:
+            log.exception("Could not start run %s", run.id)
+            lock_run(session, run)
+            finish(session, run, "failed", f"Could not start the run: {e}")
+            session.commit()
+
+
+def queue_positions(session: Session) -> dict[str, int]:
+    """How many runs wait ahead of each run in the app's queue (0 = next)."""
+    waiting = select(Run.id).where(Run.status == "queued", Run.submitted_at.is_(None)).order_by(Run.created_at)
+    return {run_id: i for i, run_id in enumerate(session.scalars(waiting))}
+
+
+def in_app_queue(run: Run) -> bool:
+    return run.status == "queued" and run.submitted_at is None
 
 
 def lock_run(session: Session, run: Run) -> None:
@@ -106,8 +156,8 @@ def finish(session: Session, run: Run, status: str, error: str | None = None) ->
 
 def refresh(session: Session, runner: Runner, run: Run) -> None:
     """Poll without holding a row lock. Discard a reply overtaken by an answer, cancellation or another poll."""
-    if run.status in TERMINAL:
-        return
+    if run.status in TERMINAL or in_app_queue(run):
+        return  # the scheduler doesn't know a run that still waits in the app's queue
     before = run.status, run.question_id
     state = runner.state(run.id)
     lock_run(session, run)
@@ -137,7 +187,7 @@ def recover_missing(session: Session, runner: Runner, run: Run, error: str | Non
     if run.status != "queued":
         finish(session, run, "failed", error)
         return
-    if datetime.now(UTC) - run.created_at < START_GRACE:
+    if run.submitted_at and datetime.now(UTC) - run.submitted_at < START_GRACE:
         return
     # Reuse the same DTS instance id. Never replay a run that already made progress.
     worked = session.scalar(select(RunEvent.id).where(RunEvent.run_id == run.id, RunEvent.worker != "api"))
@@ -149,9 +199,10 @@ def recover_missing(session: Session, runner: Runner, run: Run, error: str | Non
     add_event(session, run, "status", "Recovered interrupted start")
 
 
-def reconcile(factory: sessionmaker[Session], runner: Runner) -> None:
+def reconcile(factory: sessionmaker[Session], runner: Runner, limits: Limits) -> None:
     """One sweep for all users, independent of how many browsers have the list open."""
     with factory() as session:
+        admit(session, runner, limits)
         ids = list(session.scalars(select(Run.id).where(Run.status.not_in(TERMINAL))))
     for run_id in ids:
         try:
@@ -163,10 +214,10 @@ def reconcile(factory: sessionmaker[Session], runner: Runner) -> None:
             log.exception("Could not reconcile run %s", run_id)
 
 
-async def follow_runs(factory: sessionmaker[Session], runner: Runner, stop: asyncio.Event) -> None:
+async def follow_runs(factory: sessionmaker[Session], runner: Runner, limits: Limits, stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
-            await asyncio.to_thread(reconcile, factory, runner)
+            await asyncio.to_thread(reconcile, factory, runner, limits)
         except Exception:
             log.exception("Could not load active runs")
         with suppress(TimeoutError):
@@ -190,6 +241,10 @@ def cancel(session: Session, runner: Runner, run: Run) -> None:
     lock_run(session, run)
     if run.status in TERMINAL:
         raise ApiError("finished", "This run has already finished.", 409)
+    if in_app_queue(run):
+        finish(session, run, "cancelled")  # never reached the scheduler: nothing to stop
+        session.commit()
+        return
     if run.status != "cancelling":
         runner.cancel(run.id)
         run.status, run.question, run.question_id = "cancelling", None, None
@@ -206,7 +261,8 @@ def delete(session: Session, runner: Runner, run: Run, *, stuck_after: int | Non
     if run.status not in TERMINAL and not stuck:
         raise ApiError("not_finished", "Cancel the run before deleting it.", 409)
     try:
-        runner.delete(run.id)
+        if run.submitted_at:
+            runner.delete(run.id)
     except Exception:
         if not stuck:
             raise
@@ -217,7 +273,7 @@ def delete(session: Session, runner: Runner, run: Run, *, stuck_after: int | Non
 
 def request_crash(session: Session, run: Run) -> None:
     lock_run(session, run)
-    if run.status not in ("running", "queued"):
+    if run.status not in ("running", "queued") or in_app_queue(run):
         raise ApiError("not_running", "Only a running run has a worker to kill.", 409)
     run.crash_requested = True
     add_event(session, run, "warning", "Demo: kill requested, the worker on the next step exits")
@@ -226,7 +282,7 @@ def request_crash(session: Session, run: Run) -> None:
 
 def is_stalled(session: Session, run: Run, after_seconds: int) -> bool:
     """Active, but no event for a long time: something is stuck (or a step is unusually slow)."""
-    if run.status not in ("running", "queued", "cancelling"):
+    if run.status not in ("running", "queued", "cancelling") or in_app_queue(run):
         return False
     last = session.scalar(select(func.max(RunEvent.at)).where(RunEvent.run_id == run.id))
     return last is not None and datetime.now(UTC) - last > timedelta(seconds=after_seconds)

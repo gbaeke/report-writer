@@ -60,6 +60,7 @@ class Run(Base):
     error: Mapped[str | None] = mapped_column(Text)
     question: Mapped[str | None] = mapped_column(Text)
     question_id: Mapped[str | None] = mapped_column(String(200))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # handed to the scheduler
     report_header: Mapped[str | None] = mapped_column(Text)  # title and summary, independent of section revisions
     report: Mapped[str | None] = mapped_column(Text)
     crash_requested: Mapped[bool] = mapped_column(Boolean, default=False)  # demo mode: a worker exits on its next step

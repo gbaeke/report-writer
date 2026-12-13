@@ -211,6 +211,10 @@ export type RunDetail = {
      * Finished At
      */
     finished_at: string | null;
+    /**
+     * Queue Position
+     */
+    queue_position?: number | null;
     definition: DefinitionIn;
     /**
      * Report
@@ -278,6 +282,10 @@ export type RunSummary = {
      * Finished At
      */
     finished_at: string | null;
+    /**
+     * Queue Position
+     */
+    queue_position?: number | null;
 };
 
 /**

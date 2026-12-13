@@ -10,6 +10,7 @@ import socket
 import time
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import pytest
@@ -74,7 +75,8 @@ def test_waiting_run(settings, session_factory, cancel):
         runner = DurableRunner(client_side, sdk, checkpointer)
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         with session_factory() as s:
-            s.add(Run(id=run_id, definition={"allow_questions": True}, title="t", status="queued"))
+            now = datetime.now(UTC)
+            s.add(Run(id=run_id, definition={"allow_questions": True}, title="t", status="queued", submitted_at=now))
             s.commit()
 
         runner.start(run_id, "Write a short report.")

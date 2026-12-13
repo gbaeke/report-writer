@@ -40,6 +40,11 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
 - **Section revised after the report was assembled**: the report is reassembled, so the download has the latest text.
 - **Agent finishes without assembling the report**: the run completes with a warning in the timeline.
 - **No progress for 10 minutes** (`STALL_AFTER_SECONDS`): the run page shows a warning. It does not act on it.
+- **Many runs at once (admission)**: runs beyond `MAX_ACTIVE_RUNS` (6) in total or `MAX_ACTIVE_RUNS_PER_USER` (2)
+  per user wait in the app's own queue, unsent to the scheduler, and start by themselves when a slot frees up. See
+  "Capacity" below.
+- **Short model outages**: a model call is retried up to `MODEL_MAX_RETRIES` (6) times on 429, 5xx, timeouts and
+  connection errors, with backoff (OpenAI client, honours `Retry-After`). Not tested against a real 429.
 - **Tool re-runs after a crash are harmless today**: `save_section` overwrites the same row; `ask_user` asks the
   same question again (same interrupt).
 
@@ -62,9 +67,9 @@ Not tested; from how the app is built and what the spike showed.
 
 ### Runs that fail when they could recover
 
-6. **Short outages.** A model 429 (rate limit) or timeout, the gateway restarting, or a PostgreSQL blip during a
-   step probably fails the whole run. Not yet checked whether the integration retries a failed step. Under load,
-   429s will be the most common failure.
+6. **Short outages.** Model calls are now retried (see above). What is still open: once the retries run out, or on
+   a PostgreSQL blip during a step, the step fails, and probably the whole run with it. Not yet checked whether the
+   integration retries a failed step. A timeout that is retried can take up to 7 × `MODEL_TIMEOUT_SECONDS`.
 7. **The scheduler loses its state.** The local emulator keeps everything in memory: restarting it makes in-flight
    runs "missing" and the app marks them failed, although their checkpoints are still in PostgreSQL. Resuming them
    under the same id may work (unverified). DTS on Azure doesn't lose state this way.
@@ -83,22 +88,56 @@ Not tested; from how the app is built and what the spike showed.
 
 ### Capacity
 
-12. **Many runs at once.** Each worker runs several steps in parallel and all share one model quota. Without a cap
-    on concurrent runs, a burst of starts becomes a burst of 429s (see 6).
+12. **Many runs at once.** Handled by admission (see "Capacity"). Still open: the limits are fixed numbers, not tied
+    to the actual quota, and a run that gets its answer counts again even if that briefly exceeds the limit.
+
+## Capacity: someone starts 20 reports at once
+
+**Without limits** all 20 go to the scheduler right away. The scheduler copes easily, and each worker runs up to 20
+steps at the same time (durabletask's default thread pool), so all 20 run at once, interleaved. The bottleneck is the
+model: about 20 parallel calls with growing conversations on one quota, so 429s, failed runs and all runs slow. One
+user can also take all the capacity.
+
+**What is built**
+
+1. **Admission control in the app.** A new run is saved as "queued" and handed to the scheduler only while there is
+   room: at most `MAX_ACTIVE_RUNS` (default 6) in total and `MAX_ACTIVE_RUNS_PER_USER` (default 2) per user, oldest
+   first. The rest wait in PostgreSQL, not in the scheduler.
+   - It runs on every start and in the background check (every 3 s). A PostgreSQL advisory lock keeps two API
+     replicas from admitting at the same time; `submitted_at` marks a run as handed over.
+   - Slots are taken by queued (submitted), running and cancelling runs. A run waiting for an answer takes no slot:
+     it uses no worker and no model.
+   - The run page and the list show "Waiting for a free slot" and how many runs are ahead. A waiting run can be
+     cancelled and deleted at no cost: the scheduler never saw it.
+   - If the API stops between marking a run and handing it over, the background check resubmits it after 30 s (the
+     existing lost-start recovery).
+   - Result for 20 starts by 10 people: 6 run at full speed, the rest follow as slots free up.
+2. **Retries of model calls** with backoff on 429, 5xx, timeouts and connection errors (`MODEL_MAX_RETRIES`, default 6).
+3. **Checkpointer pool sized for the worker**: 20 connections, one per worker thread, so steps don't wait for a
+   connection (it was 4).
+
+**Not built yet**
+
+- **Worker concurrency set on purpose** (`ConcurrencyOptions` in durabletask): with admission it's no longer urgent.
+- **Scale on Azure**: Container Apps can add workers on the scheduler's backlog (KEDA has a DTS scaler). That only
+  helps with more model quota. Otherwise raise `MAX_ACTIVE_RUNS` together with the quota, or spread calls over more
+  deployments behind agentgateway.
+- **A shared rate limiter** across workers (token bucket in Redis or PostgreSQL): the cap plus retries does the same
+  job more simply for now.
 
 ## Proposed fixes, in order
 
 | # | Fix | Covers | Notes |
 |---|---|---|---|
 | 1 | One test that makes the model fail once, to see what the integration does with a failed step. | 6 | Decides whether fix 2 is needed in our code or is configuration. |
-| 2 | Retry transient errors (429, timeouts, connection errors) with backoff; fail the run with a clear error after that. | 6, 12 | The model client and the checkpointer pool both need it. |
+| 2 | Retry transient errors on the step level too (PostgreSQL, tools); fail the run with a clear error after that. | 6 | Model calls: **done** (`MODEL_MAX_RETRIES`). |
 | 3 | Watchdog in the background check: end runs past a time budget, and mark stalled runs failed instead of only warning. | 2, 3 | Terminate the instance, record why in the timeline. |
 | 4 | Step and token budget per run (LangGraph recursion limit, token count from the model's usage data). | 5 | Budget per definition, with a default. |
 | 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | Keeps one bad run from taking down both workers. |
 | 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. |
 | 7 | Timeouts on every tool. | 2 | Required as soon as `research` is real. |
 | 8 | Show "completed with problems" on the run and in the list when the report is incomplete. | 11 | |
-| 9 | Cap on concurrent runs: queue starts in the app and submit when there is room. | 12 | |
+| 9 | Cap on concurrent runs: queue starts in the app and submit when there is room. | 12 | **Done** (admission). |
 | 10 | Deployment rule: drain runs before a deploy that changes tools or state, or version the graph name. | 8 | Document first; versioning when it bites. |
 | 11 | Idempotency key (run id + step) for any tool with an outside effect. | 9 | Before the first such tool. |
 | 12 | Ignore late writes from a step that runs after cancel; clean up orphaned checkpoints in the cleanup job. | 10 | |

@@ -43,6 +43,8 @@ export function Runs() {
                 <div className="truncate font-medium">{run.title}</div>
                 <div className="text-xs text-fg-muted">
                   {showOwner && `${run.owner_name} · `}Started {timeAgo(run.created_at)} · {run.id}
+                  {run.queue_position != null &&
+                    ` · waiting for a free slot${run.queue_position > 0 ? ` (${run.queue_position} ahead)` : ', next'}`}
                 </div>
                 {run.status === 'failed' && run.error && (
                   <div className="mt-1 truncate text-xs text-danger">{run.error}</div>

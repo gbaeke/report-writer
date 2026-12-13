@@ -76,6 +76,8 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
   plan) is in PostgreSQL, never in the scheduler's payloads.
 - The agent is a deep agent **without sub-agents**, limited to its own tools: `write_todos` (the plan),
   `research` (a demo stub), `save_section`, `save_report`, `ask_user` (a LangGraph interrupt).
+- At most `MAX_ACTIVE_RUNS` runs (and `MAX_ACTIVE_RUNS_PER_USER` per user) work at the same time; the rest wait in
+  the app's queue and start by themselves when a slot frees up. Model calls are retried on 429s and timeouts.
 - The API refreshes active runs in the background, pausing three seconds between sweeps. The list reads PostgreSQL
   directly. Opening a run also checks its scheduler status immediately.
 - If the API stops between saving a queued run and submitting it, it retries with the same instance ID after 30

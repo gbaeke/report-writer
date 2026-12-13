@@ -48,6 +48,7 @@ class RunSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
+    queue_position: int | None = None  # waiting for a free slot: how many runs are ahead (0 = next)
 
 
 class EventOut(BaseModel):
@@ -99,7 +100,7 @@ def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
     todos: list[Any] = plan_events[-1].data.get("todos", []) if plan_events else []  # pyright: ignore[reportOptionalMemberAccess]
     return RunDetail.model_validate(
         {
-            **RunSummary.model_validate(run).model_dump(),
+            **summary(run, runs.queue_positions(session)).model_dump(),
             "definition": run.definition,
             "report": run.report,
             "stalled": runs.is_stalled(session, run, settings.stall_after_seconds),
@@ -108,6 +109,14 @@ def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
             "events": [EventOut.model_validate(e) for e in events],
         }
     )
+
+
+def limits(settings: Settings) -> runs.Limits:
+    return runs.Limits(total=settings.max_active_runs, per_user=settings.max_active_runs_per_user)
+
+
+def summary(run: Run, positions: dict[str, int]) -> RunSummary:
+    return RunSummary.model_validate(run).model_copy(update={"queue_position": positions.get(run.id)})
 
 
 def _run(session: SessionDep, run_id: str, user: User) -> Run:
@@ -128,7 +137,7 @@ def start_run(
     definition_id: int, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep
 ) -> RunDetail:
     definition = get_or_404(session, ReportDefinition, definition_id)
-    run = runs.start_run(session, runner, definition, owner=user.id, owner_name=user.name)
+    run = runs.start_run(session, runner, definition, limits(settings), owner=user.id, owner_name=user.name)
     return detail(session, run, settings)
 
 
@@ -137,7 +146,8 @@ def list_runs(session: SessionDep, user: UserDep) -> list[RunSummary]:
     query = select(Run).order_by(Run.created_at.desc())
     if not user.is_admin:
         query = query.where(Run.owner == user.id)
-    return [RunSummary.model_validate(r) for r in session.scalars(query)]
+    positions = runs.queue_positions(session)
+    return [summary(r, positions) for r in session.scalars(query)]
 
 
 @router.get("/runs/{run_id}")

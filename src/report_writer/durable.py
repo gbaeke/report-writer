@@ -59,6 +59,7 @@ def checkpoint_pool(settings: Settings) -> ConnectionPool[Connection[DictRow]]:
     return ConnectionPool[Connection[DictRow]](
         settings.database_url,
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        max_size=20,  # one per worker thread (durabletask's default pool), so steps never wait for a connection
         check=ConnectionPool.check_connection,  # pyright: ignore[reportArgumentType]  (typed for tuple rows)
         open=True,
     )

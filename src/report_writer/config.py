@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     model_name: str = "azure-gpt-6-luna"
     model_api_key: SecretStr = SecretStr("not-needed")
     model_timeout_seconds: float = 120
+    # retries of a model call on 429, 5xx, timeouts and connection errors, with backoff (honours Retry-After)
+    model_max_retries: int = 6
+
+    # admission: runs beyond these limits wait in the app's own queue, unsent to the scheduler, until a slot is free.
+    # Keep the total below what the model quota carries. A run waiting for an answer takes no slot.
+    max_active_runs: int = 6
+    max_active_runs_per_user: int = 2
 
     worker_name: str = ""  # shown in the run timeline; empty = <hostname>:<pid>
     demo_mode: bool = False  # shows the "kill worker" button: a worker exits in the middle of a run

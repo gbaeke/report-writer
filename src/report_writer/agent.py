@@ -50,6 +50,7 @@ def make_model(settings: Settings) -> ChatOpenAI:
         base_url=settings.model_base_url,
         api_key=settings.model_api_key,
         timeout=settings.model_timeout_seconds,
+        max_retries=settings.model_max_retries,
         use_responses_api=True,
         store=False,
         include=["reasoning.encrypted_content"],

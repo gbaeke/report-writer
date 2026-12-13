@@ -4,6 +4,7 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  Clock,
   Download,
   LoaderCircle,
   Send,
@@ -83,7 +84,7 @@ export function RunPage() {
           </p>
         </div>
         <StatusBadge status={r.status} />
-        {active && info.data?.demo_mode && me?.user.is_admin && (
+        {active && r.queue_position == null && info.data?.demo_mode && me?.user.is_admin && (
           <button
             className="btn-ghost"
             onClick={() => kill.mutate(path)}
@@ -106,6 +107,13 @@ export function RunPage() {
       </header>
 
       {r.status === 'waiting' && r.question && <QuestionCard runId={r.id} question={r.question} onAnswered={update} />}
+      {r.queue_position != null && (
+        <Banner tone="info" icon={Clock} title="Waiting for a free slot">
+          {r.queue_position === 0 ? 'This run is next in line.' : `${r.queue_position} runs are ahead of this one.`} To
+          keep the model within its limits, only a few runs work at the same time (and at most a few per person). It
+          starts by itself; you can leave this page.
+        </Banner>
+      )}
       {r.status === 'failed' && (
         <Banner tone="danger" icon={CircleAlert} title="The run failed">
           {r.error}
@@ -192,20 +200,26 @@ function QuestionCard({
   )
 }
 
+const bannerTone = {
+  danger: { border: 'border-danger', icon: 'text-danger' },
+  warn: { border: 'border-warn', icon: 'text-warn' },
+  info: { border: 'border-accent', icon: 'text-accent' },
+}
+
 function Banner({
   tone,
   icon: Icon,
   title,
   children,
 }: {
-  tone: 'danger' | 'warn'
+  tone: 'danger' | 'warn' | 'info'
   icon: typeof CircleAlert
   title: string
   children: React.ReactNode
 }) {
   return (
-    <div className={cn('card flex gap-3', tone === 'danger' ? 'border-danger' : 'border-warn')}>
-      <Icon className={cn('mt-0.5 size-5 shrink-0', tone === 'danger' ? 'text-danger' : 'text-warn')} />
+    <div className={cn('card flex gap-3', bannerTone[tone].border)}>
+      <Icon className={cn('mt-0.5 size-5 shrink-0', bannerTone[tone].icon)} />
       <div className="min-w-0">
         <div className="font-medium">{title}</div>
         <div className="text-fg-muted break-words">{children}</div>

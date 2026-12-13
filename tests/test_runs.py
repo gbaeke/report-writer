@@ -10,7 +10,9 @@ from report_writer.api.errors import ApiError
 from report_writer.durable import RunState
 from report_writer.models import Run, RunEvent, RunSection
 from report_writer.progress import Progress
-from report_writer.runs import brief
+from report_writer.runs import Limits, brief
+
+LIMITS = Limits(total=6, per_user=2)
 
 DEFINITION = {
     "name": "EV market",
@@ -215,11 +217,11 @@ def test_reconcile_interrupted_start_without_list_polling(client, runner, run, s
     rid = run["id"]
     task = runner.started.pop(rid)
     runner.states[rid] = RunState("missing")
-    runs.reconcile(session_factory, runner)
+    runs.reconcile(session_factory, runner, LIMITS)
     assert not runner.started
     with session_factory.begin() as s:
-        s.get_one(Run, rid).created_at -= timedelta(minutes=1)
-    runs.reconcile(session_factory, runner)
+        s.get_one(Run, rid).submitted_at -= timedelta(minutes=1)  # pyright: ignore[reportOperatorIssue]
+    runs.reconcile(session_factory, runner, LIMITS)
     assert runner.started == {rid: task}
     monkeypatch.setattr(runner, "state", lambda _: pytest.fail("unexpected scheduler call"))
     assert client.get("/api/runs").json()[0]["status"] == "running"
@@ -251,3 +253,24 @@ def test_admin_can_delete_a_cancel_the_scheduler_never_confirms(client, runner, 
     monkeypatch.setattr(runner, "delete", hung)
     assert client.delete(path).status_code == 204
     assert client.get(path).status_code == 404
+
+
+def test_runs_over_the_limit_wait_in_the_app_queue(client, runner, session_factory):
+    """Per user at most 2 active runs (default): the 3rd and 4th wait unsent, the 4th is cancelled for free,
+    and the 3rd goes to the scheduler once a slot frees up."""
+    definition = client.post("/api/definitions", json=DEFINITION).json()
+    ids = [client.post(f"/api/definitions/{definition['id']}/runs").json()["id"] for _ in range(4)]
+    assert list(runner.started) == ids[:2]
+    listed = {r["id"]: r["queue_position"] for r in client.get("/api/runs").json()}
+    assert [listed[i] for i in ids] == [None, None, 0, 1]
+
+    assert client.post(f"/api/runs/{ids[3]}/cancel").json()["status"] == "cancelled"
+    assert not runner.cancelled
+    assert client.delete(f"/api/runs/{ids[3]}").status_code == 204
+    assert not runner.deleted
+
+    runner.states[ids[0]] = RunState("completed")
+    client.get(f"/api/runs/{ids[0]}")
+    runs.reconcile(session_factory, runner, LIMITS)
+    assert list(runner.started) == ids[:3]
+    assert client.get(f"/api/runs/{ids[2]}").json()["queue_position"] is None
