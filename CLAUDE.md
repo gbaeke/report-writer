@@ -5,7 +5,6 @@ they want, starts a run and can leave: a LangChain deep agent (no sub-agents) wr
 Azure Durable Task Scheduler (`langchain_azure_compute.graph`, public preview), with its state in PostgreSQL
 (LangGraph `PostgresSaver`). The agent can ask the user a question (a LangGraph interrupt): the run waits durably
 until it is answered in the UI. A worker can die at any moment; another one continues the step that was cut off.
-Background and measurements: `~/Projects/durable-report-writer` (FINDINGS.md).
 
 FastAPI backend (`src/report_writer/`), React + Vite frontend (`frontend/`) served by the backend as one app, PostgreSQL with Alembic migrations.
 Python with uv, ruff and pyright.
@@ -71,7 +70,7 @@ uv add PKG / uv add --dev PKG     # never pip; never edit uv.lock by hand
 - Sign-in rules: identify users by `oid` (+ `tid`), never by email or UPN; authorize with app roles from the ID token;
   enforce every access rule in the API (the UI only hides buttons); no state-changing GET under /api; never log or
   print tokens or secrets (`scripts/entra-setup.sh` writes the client secret straight into `.env`).
-- Durable agent rules (each one learned the hard way in the spike):
+- Durable agent rules (each one learned the hard way):
   - Always pass the PostgresSaver to `attach_durability`. The adapter's default (in-memory checkpoints carried in DTS
     payloads) loses deep agents' message history on a worker change and can hang a run on the 4 MB gRPC limit.
   - No sub-agents behind deepagents' `task` tool: they run inside one tool call and restart from scratch after a crash.

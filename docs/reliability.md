@@ -7,9 +7,9 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
 - Durable Task Scheduler (DTS) only schedules the work: each agent step and each tool call is a unit of work
   that any worker can pick up. If a worker dies, the scheduler hands the unfinished unit to another worker.
 - All agent state (conversation, plan, files) lives in PostgreSQL through the LangGraph `PostgresSaver`, so a
-  scheduler payload stays small (about 54 KB at most in the spike) and a new worker continues from the last checkpoint.
+  scheduler payload stays small (about 54 KB at most in our measurements) and a new worker continues from the last checkpoint.
 - The agent is a deep agent **without sub-agents**. A sub-agent runs inside one tool call, so after a crash it
-  starts over from scratch (measured in the spike, `~/Projects/durable-report-writer/FINDINGS.md`).
+  starts over from scratch.
 - The app's own tables (runs, events, sections, report) are written by the workers. The API refreshes the status of
   active runs from the scheduler in the background, every 3 seconds.
 
@@ -60,7 +60,7 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
 
 ## Known gaps
 
-Not tested; from how the app is built and what the spike showed.
+Not tested; from how the app is built and from earlier measurements.
 
 ### Runs that stay "running" or "waiting" for good
 
@@ -70,7 +70,7 @@ Not tested; from how the app is built and what the spike showed.
 2. **A tool that hangs.** Model calls have a 120 s timeout (`MODEL_TIMEOUT_SECONDS`); tools have none. A real
    `research` call that never answers would hang forever; the watchdog now stops the round after `MAX_RUN_MINUTES`.
    Still open: tool timeouts, so the step itself gives up and the run can carry on.
-3. **An instance stuck in the scheduler** (the 4 MB message case from the spike, or anything else that blocks it).
+3. **An instance stuck in the scheduler** (the scheduler's 4 MB message limit, or anything else that blocks it).
    The scheduler says "running", so the app does too. Handled by the watchdog (the run fails after
    `MAX_RUN_MINUTES`); the stuck instance itself may stay in the scheduler.
 4. **A question nobody answers.** The run waits indefinitely: no deadline, reminder or default answer.

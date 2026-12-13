@@ -3,7 +3,7 @@
 DTS is only the worker system: it schedules every model call and tool call as an activity, re-delivers a step whose
 worker died, and holds a run while it waits for an answer. The agent's state (messages, plan) is in LangGraph's
 PostgresSaver, never in DTS payloads: the adapter's default in-memory mode loses deep agents' state on a worker change
-and can outgrow the scheduler's 4 MB message limit (both measured in the durable-report-writer spike).
+and can outgrow the scheduler's 4 MB message limit.
 """
 
 from dataclasses import dataclass

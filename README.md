@@ -99,8 +99,7 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
   the final outcome, including when completion wins a race with cancellation.
 - The worker saves the report title and summary separately so a later section revision updates the download too.
 
-Why it is built this way (and what failed with the alternatives) is measured in the spike:
-`~/Projects/durable-report-writer/FINDINGS.md`. Which failures are handled, which are still open, and the fixes in
+Which failures are handled, which are still open, and the fixes in
 order: [docs/reliability.md](docs/reliability.md). The less obvious parts of how it works:
 [docs/implementation-notes.md](docs/implementation-notes.md).
 

@@ -5,7 +5,7 @@ answer arrives), writes and saves every section itself, then assembles the repor
 Task (durable.py): every model call and every tool call is a durable step, and the agent's state is in PostgreSQL.
 
 Why no sub-agents: a sub-agent behind deepagents' `task` tool runs inside one tool call, so after a crash it starts
-over from scratch (see the durable-report-writer spike).
+over from scratch.
 """
 
 import math
