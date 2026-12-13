@@ -39,11 +39,13 @@ class RunState:
 class Runner(Protocol):
     """How the API drives runs. DurableRunner below; the tests pass a fake."""
 
-    def start(self, run_id: str, brief: str) -> None: ...
-    def state(self, run_id: str) -> RunState: ...
-    def answer(self, run_id: str, question_id: str, answer: str) -> None: ...
-    def cancel(self, run_id: str) -> None: ...
-    def delete(self, run_id: str) -> None: ...
+    # instance_id: the Durable Task instance of one round; thread_id: the run's conversation (its checkpoints), the
+    # same for every round. The first round uses the run id for both; a revision is a new instance on the same thread.
+    def start(self, instance_id: str, message: str, thread_id: str | None = None) -> None: ...
+    def state(self, instance_id: str, thread_id: str | None = None) -> RunState: ...
+    def answer(self, instance_id: str, question_id: str, answer: str, thread_id: str | None = None) -> None: ...
+    def cancel(self, instance_id: str) -> None: ...
+    def delete(self, thread_id: str, instance_ids: list[str] | None = None) -> None: ...
     # the run's file space (files.py): its sources and the agent's notes
     def put_sources(self, run_id: str, documents: dict[str, str]) -> None: ...
     def list_files(self, run_id: str) -> list[tuple[str, int]]: ...
@@ -127,12 +129,18 @@ class DurableRunner:
         if self.store:
             files.delete_run_files(self.store, run_id)
 
-    def start(self, run_id: str, brief: str) -> None:
-        # instance id = thread id = run id: one id to find a run in the app, the DTS dashboard and the checkpoints
-        self.client.start({"messages": [{"role": "user", "content": brief}]}, instance_id=run_id, thread_id=run_id)
+    def start(self, instance_id: str, message: str, thread_id: str | None = None) -> None:
+        # the first round: instance id = thread id = run id, one id to find a run in the app, the DTS dashboard and
+        # the checkpoints. A revision: a new instance (run id + "-r2") that continues the same thread, so the agent
+        # gets the message as the next turn of its own conversation.
+        self.client.start(
+            {"messages": [{"role": "user", "content": message}]},
+            instance_id=instance_id,
+            thread_id=thread_id or instance_id,
+        )
 
-    def state(self, run_id: str) -> RunState:
-        st = self.sdk.get_orchestration_state(run_id, fetch_payloads=False)
+    def state(self, instance_id: str, thread_id: str | None = None) -> RunState:
+        st = self.sdk.get_orchestration_state(instance_id, fetch_payloads=False)
         if st is None:
             return RunState("missing", "The scheduler has no record of this run.")
         match st.runtime_status.name:
@@ -143,19 +151,20 @@ class DurableRunner:
                 return RunState("failed", details.message if details else "The run failed.")
             case "TERMINATED":
                 return RunState("cancelled")
-        pending = self.client.attach_run(run_id, run_id).pending_interrupt()
+        pending = self.client.attach_run(instance_id, thread_id or instance_id).pending_interrupt()
         if pending is None:
             return RunState("running")
         value = pending.value if isinstance(pending.value, dict) else {"question": str(pending.value)}
         return RunState("running", question_id=pending.interrupt_id, question=str(value.get("question", "")))
 
-    def answer(self, run_id: str, question_id: str, answer: str) -> None:
-        self.client.attach_run(run_id, run_id).resume(question_id, answer)
+    def answer(self, instance_id: str, question_id: str, answer: str, thread_id: str | None = None) -> None:
+        self.client.attach_run(instance_id, thread_id or instance_id).resume(question_id, answer)
 
-    def cancel(self, run_id: str) -> None:
-        self.sdk.terminate_orchestration(run_id, output="cancelled by the user")
+    def cancel(self, instance_id: str) -> None:
+        self.sdk.terminate_orchestration(instance_id, output="cancelled by the user")
 
-    def delete(self, run_id: str) -> None:
-        """Forget a finished run everywhere: its DTS history and its checkpoints."""
-        self.sdk.purge_orchestration(run_id)
-        self.checkpointer.delete_thread(run_id)
+    def delete(self, thread_id: str, instance_ids: list[str] | None = None) -> None:
+        """Forget a finished run everywhere: the DTS history of every round, and its checkpoints."""
+        for instance_id in instance_ids or [thread_id]:
+            self.sdk.purge_orchestration(instance_id)
+        self.checkpointer.delete_thread(thread_id)

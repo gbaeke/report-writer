@@ -121,3 +121,19 @@ body {
     @apply rounded bg-muted px-1;
   }
 }
+
+/* review comments on a report: highlighted text (CSS Custom Highlight API) and outlined tables and charts */
+::highlight(comment) {
+  background-color: color-mix(in oklab, var(--color-warn) 28%, transparent);
+}
+::highlight(comment-active) {
+  background-color: color-mix(in oklab, var(--color-warn) 60%, transparent);
+}
+[data-commented] {
+  outline: 2px solid color-mix(in oklab, var(--color-warn) 45%, transparent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+[data-commented='active'] {
+  outline-color: var(--color-warn);
+}

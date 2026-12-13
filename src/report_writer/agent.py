@@ -34,7 +34,7 @@ from .config import Settings
 from .progress import Progress
 
 # create_deep_agent always adds filesystem tools and `task` (a general-purpose sub-agent): the model never sees them
-ALLOWED_TOOLS = {"write_todos", "research", "save_section", "save_chart", "save_report", "ask_user"}
+ALLOWED_TOOLS = {"write_todos", "research", "save_section", "save_chart", "save_report", "ask_user", "reply_to_comment"}
 # with a file space (files.RunFiles): deepagents' own file tools, on the run's folder tree in PostgreSQL
 FILE_TOOLS = {"ls", "read_file", "write_file", "edit_file", "glob", "grep"}
 
@@ -119,66 +119,14 @@ def build_agent(
     """The compiled graph. No checkpointer for Durable Task (attach_durability gives it the PostgresSaver); tests
     running it in-process pass one, which interrupt() needs."""
 
-    @tool
-    def research(query: str) -> str:
-        """Look up background material for one section of the report."""
-        # Demo stub. In production: a real search (web, Azure AI Search, an MCP server) that returns sources.
-        return (
-            f"No live research source is connected in this demo (query: {query!r}). Write from general knowledge, "
-            "keep figures round and mark uncertain ones as estimates."
-        )
-
-    @tool
-    def save_section(index: int, title: str, markdown: str, runtime: ToolRuntime) -> str:
-        """Save one section (1-based index). Saving the same index again replaces it."""
-        run_id = run_id_of(runtime.config)
-        if problem := _check_section(progress, run_id, markdown):
-            return f"Not saved: {problem}"
-        progress.save_section(run_id, index, title, markdown)
-        progress.event(run_id, "section", f"Section {index} saved: {title}", {"index": index})
-        return f"Section {index} saved."
-
-    @tool
-    def save_chart(name: str, chart: charts.ChartSpec, runtime: ToolRuntime) -> str:
-        """Save a chart, to place in a section with ![caption](chart:name). Saving the same name replaces it.
-
-        name: lowercase letters, digits and hyphens, e.g. "revenue-by-quarter". Use only real figures from your
-        sources or notes. There are no pie charts: show parts of a whole as bars.
-        """
-        run_id = run_id_of(runtime.config)
-        if not progress.allows(run_id, "allow_charts"):
-            return "Charts are switched off for this report: describe the figures in prose or a table instead."
-        if not charts.NAME.match(name):
-            return "Not saved: the name takes lowercase letters, digits and hyphens, e.g. revenue-by-quarter."
-        progress.save_chart(run_id, name, chart.model_dump())
-        progress.event(run_id, "step", f"Chart saved: {name}")
-        return f"Chart {name} saved. Place it in a section with ![caption](chart:{name})."
-
-    @tool
-    def save_report(title: str, summary: str, runtime: ToolRuntime) -> str:
-        """Assemble the final report from the saved sections, with this title and executive summary."""
-        run_id = run_id_of(runtime.config)
-        count = progress.save_report(run_id, title, summary)
-        progress.event(run_id, "step", f"Report assembled from {count} sections")
-        return f"The report is saved with {count} sections."
-
-    @tool
-    def ask_user(question: str, runtime: ToolRuntime) -> str:
-        """Ask the user one short question and wait for the answer."""
-        if not progress.allows_questions(run_id_of(runtime.config)):
-            return "Questions are switched off for this report: make a reasonable assumption, state it, and go on."
-        # The run pauses here until the answer arrives (minutes or days; no worker waits). On resume this tool runs
-        # again from the top and interrupt() returns the answer, so nothing above may have side effects.
-        answer = interrupt({"question": question})
-        return f"The user answered: {answer}"
-
+    tools = [*_writing_tools(progress), *_round_tools(progress)]
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         TodoListMiddleware(),
         RunMiddleware(progress, ALLOWED_TOOLS | (FILE_TOOLS if files else set())),
     ]
     return create_deep_agent(
         model=model,
-        tools=[research, save_section, save_chart, save_report, ask_user],
+        tools=tools,
         system_prompt=SYSTEM_PROMPT,
         # write_todos (the plan the UI shows) is not a deepagents default for every model: add it explicitly
         middleware=middleware,
@@ -279,6 +227,7 @@ _DESCRIPTIONS: dict[str, Callable[[dict[str, Any]], str]] = {
     "save_chart": lambda a: f"Making a chart: {a.get('name', '')}",
     "write_todos": lambda _: "Updating the plan",
     "ask_user": lambda _: "Asking you a question",
+    "reply_to_comment": lambda a: f"Answering comment #{a.get('comment_id')}",
     "save_report": lambda _: "Assembling the report",
     "read_file": lambda a: f"Reading {a.get('file_path', '')}",
     "write_file": lambda a: f"Writing {a.get('file_path', '')}",
@@ -292,3 +241,77 @@ _DESCRIPTIONS: dict[str, Callable[[dict[str, Any]], str]] = {
 def _describe(call: Any) -> str:
     describe = _DESCRIPTIONS.get(call["name"])
     return describe(call.get("args") or {}) if describe else f"Calling {call['name']}"
+
+
+def _writing_tools(progress: Progress) -> list[Any]:
+    """Research, sections and charts."""
+
+    @tool
+    def research(query: str) -> str:
+        """Look up background material for one section of the report."""
+        # Demo stub. In production: a real search (web, Azure AI Search, an MCP server) that returns sources.
+        return (
+            f"No live research source is connected in this demo (query: {query!r}). Write from general knowledge, "
+            "keep figures round and mark uncertain ones as estimates."
+        )
+
+    @tool
+    def save_section(index: int, title: str, markdown: str, runtime: ToolRuntime) -> str:
+        """Save one section (1-based index). Saving the same index again replaces it."""
+        run_id = run_id_of(runtime.config)
+        if problem := _check_section(progress, run_id, markdown):
+            return f"Not saved: {problem}"
+        progress.save_section(run_id, index, title, markdown)
+        progress.event(run_id, "section", f"Section {index} saved: {title}", {"index": index})
+        return f"Section {index} saved."
+
+    @tool
+    def save_chart(name: str, chart: charts.ChartSpec, runtime: ToolRuntime) -> str:
+        """Save a chart, to place in a section with ![caption](chart:name). Saving the same name replaces it.
+
+        name: lowercase letters, digits and hyphens, e.g. "revenue-by-quarter". Use only real figures from your
+        sources or notes. There are no pie charts: show parts of a whole as bars.
+        """
+        run_id = run_id_of(runtime.config)
+        if not progress.allows(run_id, "allow_charts"):
+            return "Charts are switched off for this report: describe the figures in prose or a table instead."
+        if not charts.NAME.match(name):
+            return "Not saved: the name takes lowercase letters, digits and hyphens, e.g. revenue-by-quarter."
+        progress.save_chart(run_id, name, chart.model_dump())
+        progress.event(run_id, "step", f"Chart saved: {name}")
+        return f"Chart {name} saved. Place it in a section with ![caption](chart:{name})."
+
+    return [research, save_section, save_chart]
+
+
+def _round_tools(progress: Progress) -> list[Any]:
+    """Finishing a round, asking the user, answering comments."""
+
+    @tool
+    def reply_to_comment(comment_id: int, reply: str, runtime: ToolRuntime) -> str:
+        """Answer a reader's comment (when revising): one or two sentences on what you changed, or why you didn't."""
+        run_id = run_id_of(runtime.config)
+        if not progress.reply_comment(run_id, comment_id, reply.strip()):
+            return f"There is no comment #{comment_id} to answer in this revision."
+        progress.event(run_id, "answer", f"Reply to comment #{comment_id}: {reply.strip()}")
+        return "Reply saved."
+
+    @tool
+    def save_report(title: str, summary: str, runtime: ToolRuntime) -> str:
+        """Assemble the final report from the saved sections, with this title and executive summary."""
+        run_id = run_id_of(runtime.config)
+        count = progress.save_report(run_id, title, summary)
+        progress.event(run_id, "step", f"Report assembled from {count} sections")
+        return f"The report is saved with {count} sections."
+
+    @tool
+    def ask_user(question: str, runtime: ToolRuntime) -> str:
+        """Ask the user one short question and wait for the answer."""
+        if not progress.allows_questions(run_id_of(runtime.config)):
+            return "Questions are switched off for this report: make a reasonable assumption, state it, and go on."
+        # The run pauses here until the answer arrives (minutes or days; no worker waits). On resume this tool runs
+        # again from the top and interrupt() returns the answer, so nothing above may have side effects.
+        answer = interrupt({"question": question})
+        return f"The user answered: {answer}"
+
+    return [save_report, ask_user, reply_to_comment]

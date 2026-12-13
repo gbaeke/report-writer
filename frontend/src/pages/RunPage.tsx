@@ -15,10 +15,8 @@ import {
   Trash2,
   TriangleAlert,
 } from 'lucide-react'
-import { createContext, useContext, useState, type FormEvent } from 'react'
-import Markdown, { defaultUrlTransform } from 'react-markdown'
+import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import remarkGfm from 'remark-gfm'
 import { toast } from 'sonner'
 import {
   answerRunMutation,
@@ -33,6 +31,8 @@ import {
   readRunFileOptions,
 } from '@/client/@tanstack/react-query.gen'
 import type { EventOut, RunDetail, SectionOut, TodoOut } from '@/client/types.gen'
+import { ReportMarkdown } from '@/components/ReportMarkdown'
+import { Review, RevisionComments } from '@/components/Review'
 import { StatusBadge, TERMINAL } from '@/components/StatusBadge'
 import { errorMessage, useMe } from '@/lib/api'
 import { cn, timeAgo, timeOfDay } from '@/lib/utils'
@@ -147,7 +147,7 @@ export function RunPage() {
       {r.status === 'completed' ? (
         // A finished report gets the full width; how it was made stays one click away.
         <>
-          <Report run={r} />
+          <Review run={r} />
           <details className="group">
             <summary className="cursor-pointer text-sm text-fg-muted select-none hover:text-fg">
               <span className="group-open:hidden">Show</span>
@@ -165,6 +165,7 @@ export function RunPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
           <div className="space-y-4">
+            {r.version > 1 && <RevisionComments run={r} />}
             <Plan todos={r.plan} />
             <Files runId={r.id} active={!TERMINAL.has(r.status)} />
             <Timeline events={r.events} />
@@ -402,62 +403,5 @@ function Report({ run }: { run: RunDetail }) {
         </article>
       ))}
     </section>
-  )
-}
-
-const RunIdContext = createContext('')
-
-/** The agent's Markdown: GitHub tables, and ![caption](chart:name) as the chart the server renders (the same SVG as
- * in the PDF). Charts sit on their own white surface, also in dark mode. */
-function ReportMarkdown({ runId, children }: { runId: string; children: string }) {
-  return (
-    <RunIdContext.Provider value={runId}>
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        urlTransform={(url) => (url.startsWith('chart:') ? url : defaultUrlTransform(url))}
-        components={MARKDOWN_COMPONENTS}
-      >
-        {children}
-      </Markdown>
-    </RunIdContext.Provider>
-  )
-}
-
-function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
-  const runId = useContext(RunIdContext)
-  if (typeof src !== 'string' || !src.startsWith('chart:'))
-    return <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} />
-  return <Chart runId={runId} name={src.slice('chart:'.length)} caption={alt ?? ''} />
-}
-
-const MARKDOWN_COMPONENTS = { img: MarkdownImage }
-
-/** A chart inlined (not an <img>), so its per-mark tooltips work. The SVG comes from our own renderer, which escapes
- * every text it puts in. */
-function Chart({ runId, name, caption }: { runId: string; name: string; caption: string }) {
-  const svg = useQuery({
-    queryKey: ['chart', runId, name],
-    queryFn: async () => {
-      const res = await fetch(`/api/runs/${runId}/charts/${encodeURIComponent(name)}.svg`)
-      if (!res.ok) throw new Error(`Chart ${name} is missing`)
-      return res.text()
-    },
-  })
-  return (
-    <span className="my-4 block">
-      {svg.data ? (
-        <span
-          role="img"
-          aria-label={caption || name}
-          className="block rounded-md border border-border bg-white p-3 [&_svg]:h-auto [&_svg]:w-full"
-          dangerouslySetInnerHTML={{ __html: svg.data }}
-        />
-      ) : (
-        <span className="block text-xs text-fg-muted">
-          {svg.isError ? `[chart missing: ${caption || name}]` : 'Loading chart…'}
-        </span>
-      )}
-      {caption && <span className="mt-1 block text-xs text-fg-muted">{caption}</span>}
-    </span>
   )
 }

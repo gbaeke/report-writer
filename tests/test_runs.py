@@ -170,7 +170,7 @@ def test_completion_reads_latest_report_and_revised_sections(client, runner, run
     with session_factory() as s:
         original = s.get_one(RunSection, (rid, 1)).updated_at
 
-    def complete(run_id):
+    def complete(run_id, thread_id=None):
         # The API has already loaded the run when the worker commits its last writes.
         progress.save_report(run_id, "Report", "Summary")
         progress.save_section(run_id, 2, "Second", "added")
@@ -223,7 +223,7 @@ def test_reconcile_interrupted_start_without_list_polling(client, runner, run, s
         s.get_one(Run, rid).submitted_at -= timedelta(minutes=1)  # pyright: ignore[reportOperatorIssue]
     runs.reconcile(session_factory, runner, LIMITS)
     assert runner.started == {rid: task}
-    monkeypatch.setattr(runner, "state", lambda _: pytest.fail("unexpected scheduler call"))
+    monkeypatch.setattr(runner, "state", lambda *_: pytest.fail("unexpected scheduler call"))
     assert client.get("/api/runs").json()[0]["status"] == "running"
 
 
@@ -356,3 +356,46 @@ def test_charts_render_as_svg_and_in_the_pdf(client, run, session_factory):
     assert client.get(f"/api/runs/{rid}/charts/nope.svg").status_code == 404
     pdf = client.get(f"/api/runs/{rid}/report.pdf")
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+
+def test_review_round_trip(client, runner, run, session_factory):
+    """Comments on version 1 -> Update report -> a second round on the same thread -> version 2, replies kept."""
+    rid, path = run["id"], f"/api/runs/{run['id']}"
+    progress = Progress(session_factory)
+    progress.save_section(rid, 1, "Market", "Charging grew fast in Flanders.")
+    progress.save_report(rid, "EV", "- Growing")
+    assert client.post(f"{path}/comments", json={"target": "text", "body": "x"}).status_code == 409  # not finished
+    runner.states[rid] = RunState("completed")
+    assert client.get(path).json()["status"] == "completed"
+    assert [v["version"] for v in client.get(f"{path}/versions").json()] == [1]
+
+    text = {"section": 1, "target": "text", "quote": "grew fast", "prefix": "Charging ", "body": "How fast?"}
+    first = client.post(f"{path}/comments", json=text).json()
+    client.post(f"{path}/comments", json={"section": 1, "target": "chart", "target_ref": "sites", "body": "Add uptime"})
+    gone = client.post(f"{path}/comments", json={"section": 0, "target": "table", "target_ref": "1", "body": "Drop"})
+    assert client.delete(f"{path}/comments/{gone.json()['id']}").status_code == 204
+    assert (
+        client.patch(f"{path}/comments/{first['id']}", json={"body": "By how much?"}).json()["body"] == "By how much?"
+    )
+
+    detail = client.post(f"{path}/revise").json()
+    assert (detail["version"], detail["status"]) == (2, "queued")
+    message = runner.started[f"{rid}-r2"]  # a new instance; the runner gets the run id as its thread
+    assert f'[#{first["id"]}] section 1 "Market", on the text «grew fast»: By how much?' in message
+    assert 'chart "sites"' in message and "reply_to_comment" in message
+    assert {c["status"] for c in client.get(f"{path}/comments").json()} == {"sent"}
+    assert client.patch(f"{path}/comments/{first['id']}", json={"body": "late"}).status_code == 409
+    assert client.post(f"{path}/revise").status_code == 409  # not finished
+
+    assert progress.reply_comment(rid, first["id"], "Added: +18% quarter on quarter.")
+    progress.save_section(rid, 1, "Market", "Charging grew 18% in Flanders.")
+    runner.states[f"{rid}-r2"] = RunState("completed")
+    assert client.get(path).json()["status"] == "completed"
+    assert [v["version"] for v in client.get(f"{path}/versions").json()] == [1, 2]
+    assert "grew fast" in client.get(f"{path}/versions/1").json()["report"]
+    assert "grew 18%" in client.get(f"{path}/versions/2").json()["report"]
+    replies = {c["id"]: (c["status"], c["reply"]) for c in client.get(f"{path}/comments").json()}
+    assert replies[first["id"]] == ("answered", "Added: +18% quarter on quarter.")
+
+    assert client.delete(path).status_code == 204
+    assert runner.purged == [rid, f"{rid}-r2"]  # every round's instance is purged

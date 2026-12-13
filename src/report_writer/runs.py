@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .api.errors import ApiError
 from .documents import source_name
 from .durable import Runner, RunState
-from .models import ReportDefinition, Run, RunEvent, SourceFile
+from .models import Comment, ReportDefinition, ReportVersion, Run, RunChart, RunEvent, RunSection, SourceFile
 
 log = logging.getLogger(__name__)
 START_GRACE = timedelta(seconds=30)
@@ -148,6 +148,19 @@ def _unique(name: str, taken: dict[str, str]) -> str:
     return name
 
 
+def instance(run: Run) -> str:
+    """The Durable Task instance of the run's current round (the run id for the first)."""
+    return run.instance_id or run.id
+
+
+def instances(run: Run) -> list[str]:
+    return [run.id] + [f"{run.id}-r{v}" for v in range(2, run.version + 1)]
+
+
+def submit(runner: Runner, run: Run) -> None:
+    runner.start(instance(run), run.pending_input or brief(run.definition), thread_id=run.id)
+
+
 def admit(session: Session, runner: Runner, limits: Limits) -> None:
     """Hand queued runs to the scheduler while there is room. Called on every start and by the background sweep."""
     session.execute(select(func.pg_advisory_xact_lock(ADMIT_LOCK)))
@@ -169,7 +182,7 @@ def admit(session: Session, runner: Runner, limits: Limits) -> None:
     session.commit()  # marked before the call: if we stop in between, recover_missing submits it after START_GRACE
     for run in picked:
         try:
-            runner.start(run.id, brief(run.definition))
+            submit(runner, run)
         except Exception as e:
             log.exception("Could not start run %s", run.id)
             lock_run(session, run)
@@ -204,7 +217,7 @@ def refresh(session: Session, runner: Runner, run: Run) -> None:
     if run.status in TERMINAL or in_app_queue(run):
         return  # the scheduler doesn't know a run that still waits in the app's queue
     before = run.status, run.question_id
-    state = runner.state(run.id)
+    state = runner.state(instance(run), run.id)
     lock_run(session, run)
     if before == (run.status, run.question_id):
         apply_state(session, runner, run, state)
@@ -217,6 +230,8 @@ def apply_state(session: Session, runner: Runner, run: Run, state: RunState) -> 
     elif state.status != "running":
         if state.status == "completed" and not run.report:
             add_event(session, run, "warning", "The agent finished without assembling the report")
+        if state.status == "completed" and run.report:
+            save_version(session, run)
         finish(session, run, state.status, state.error)
     elif run.status == "cancelling":
         return
@@ -234,12 +249,15 @@ def recover_missing(session: Session, runner: Runner, run: Run, error: str | Non
         return
     if run.submitted_at and datetime.now(UTC) - run.submitted_at < START_GRACE:
         return
-    # Reuse the same DTS instance id. Never replay a run that already made progress.
-    worked = session.scalar(select(RunEvent.id).where(RunEvent.run_id == run.id, RunEvent.worker != "api"))
+    # Reuse the same DTS instance id. Never replay a round that already made progress.
+    since = run.submitted_at or run.created_at
+    worked = session.scalar(
+        select(RunEvent.id).where(RunEvent.run_id == run.id, RunEvent.worker != "api", RunEvent.at >= since)
+    )
     if worked is not None:
         finish(session, run, "failed", error)
         return
-    runner.start(run.id, brief(run.definition))
+    submit(runner, run)
     run.status = "running"
     add_event(session, run, "status", "Recovered interrupted start")
 
@@ -274,7 +292,7 @@ def answer(session: Session, runner: Runner, run: Run, text: str) -> None:
     lock_run(session, run)
     if run.status != "waiting" or not run.question_id or run.question_id != question_id:
         raise ApiError("no_question", "This run is not waiting for an answer.", 409)
-    runner.answer(run.id, run.question_id, text)
+    runner.answer(instance(run), run.question_id, text, thread_id=run.id)
     # keep question_id: until the worker picks the answer up, the scheduler still lists this question as pending,
     # and refresh() must not show it again
     run.status, run.question = "running", None
@@ -291,7 +309,7 @@ def cancel(session: Session, runner: Runner, run: Run) -> None:
         session.commit()
         return
     if run.status != "cancelling":
-        runner.cancel(run.id)
+        runner.cancel(instance(run))
         run.status, run.question, run.question_id = "cancelling", None, None
         add_event(session, run, "status", "Cancellation requested")
     session.commit()
@@ -307,7 +325,7 @@ def delete(session: Session, runner: Runner, run: Run, *, stuck_after: int | Non
         raise ApiError("not_finished", "Cancel the run before deleting it.", 409)
     try:
         if run.submitted_at:
-            runner.delete(run.id)
+            runner.delete(run.id, instances(run))
     except Exception:
         if not stuck:
             raise
@@ -341,3 +359,79 @@ def is_stalled(session: Session, run: Run, after_seconds: int) -> bool:
         return False
     last = session.scalar(select(func.max(RunEvent.at)).where(RunEvent.run_id == run.id))
     return last is not None and datetime.now(UTC) - last > timedelta(seconds=after_seconds)
+
+
+# ---- versions and revisions -----------------------------------------------------------------------------------------
+
+
+def save_version(session: Session, run: Run) -> None:
+    """Keep the report as this round finished it, with its charts (a later round may change both)."""
+    charts = {c.name: c.spec for c in session.scalars(select(RunChart).where(RunChart.run_id == run.id))}
+    existing = session.get(ReportVersion, (run.id, run.version))
+    if existing:
+        existing.report, existing.charts = run.report or "", charts
+    else:
+        session.add(ReportVersion(run_id=run.id, version=run.version, report=run.report or "", charts=charts))
+
+
+def revise(session: Session, runner: Runner, run: Run, limits: Limits) -> None:
+    """Send the open comments on the current version to the agent, as the next round of the same conversation."""
+    lock_run(session, run)
+    if run.status != "completed":
+        raise ApiError("not_finished", "Only a finished report can be revised.", 409)
+    comments = list(
+        session.scalars(
+            select(Comment)
+            .where(Comment.run_id == run.id, Comment.version == run.version, Comment.status == "open")
+            .order_by(Comment.id)
+        )
+    )
+    if not comments:
+        raise ApiError("no_comments", "Add at least one comment first.", 409)
+    titles = dict(session.execute(select(RunSection.index, RunSection.title).where(RunSection.run_id == run.id)).all())
+    message = revision_brief(run.version, comments, titles)
+    for comment in comments:
+        comment.status = "sent"
+    run.version += 1
+    run.instance_id, run.pending_input = f"{run.id}-r{run.version}", message
+    run.status, run.submitted_at, run.finished_at, run.error = "queued", None, None, None
+    run.question = run.question_id = None
+    add_event(session, run, "status", f"Revision requested: version {run.version}, {len(comments)} comment(s)")
+    session.commit()
+    admit(session, runner, limits)
+
+
+def revision_brief(version: int, comments: list[Comment], titles: dict[int, str]) -> str:
+    lines = [
+        f"The reader reviewed version {version} of your report and left {len(comments)} comment(s). Write version "
+        f"{version + 1}:",
+        "- First update the plan with write_todos: one todo per comment.",
+        "- Change only what the comments ask for; keep everything else as it is, word for word.",
+        "- Check facts in your notes or the sources where a comment needs them; don't invent figures.",
+        "- Replace a section with save_section (the whole new text, same index and title unless a comment asks "
+        "otherwise), a chart with save_chart (same name), then call save_report again (title and summary).",
+        "- For every comment call reply_to_comment with its number and one or two sentences: what you changed, or "
+        "why you didn't.",
+        "",
+        "Comments:",
+    ]
+    for c in comments:
+        lines.append(f"[#{c.id}] {_where(c, titles)}: {c.body}")
+    return "\n".join(lines)
+
+
+def _where(c: Comment, titles: dict[int, str]) -> str:
+    section = (
+        "the title and executive summary"
+        if c.section == 0
+        else f'section {c.section} "{titles.get(c.section, "")}"'
+        if c.section
+        else "the report"
+    )
+    match c.target:
+        case "chart":
+            return f'chart "{c.target_ref}" (in {section})'
+        case "table":
+            return f"table {c.target_ref} (in {section})"
+        case _:
+            return f"{section}, on the text «{c.quote}»"

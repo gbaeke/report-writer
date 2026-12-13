@@ -94,6 +94,10 @@ class Run(Base):
     question: Mapped[str | None] = mapped_column(Text)
     question_id: Mapped[str | None] = mapped_column(String(200))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # handed to the scheduler
+    # revisions: each round is its own Durable Task instance on the same LangGraph thread (the run id)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # the round being written or shown
+    instance_id: Mapped[str | None] = mapped_column(String(80))  # this round's instance; empty: the run id
+    pending_input: Mapped[str | None] = mapped_column(Text)  # the message to send when submitted; empty: the brief
     report_header: Mapped[str | None] = mapped_column(Text)  # title and summary, independent of section revisions
     report: Mapped[str | None] = mapped_column(Text)
     crash_requested: Mapped[bool] = mapped_column(Boolean, default=False)  # demo mode: a worker exits on its next step
@@ -148,3 +152,39 @@ class RunChart(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class ReportVersion(Base):
+    """The report as each round finished it, with its charts, so earlier versions can be shown and compared."""
+
+    __tablename__ = "report_versions"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report: Mapped[str] = mapped_column(Text)
+    charts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # name -> spec, as they were
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Comment(Base):
+    """A reader's comment on one version of the report. The anchor says where: text (the quoted words with a bit of
+    context, so a repeated phrase is still found), a whole table, or a chart. "Update report" sends the open ones to
+    the agent as the next round; it answers each with reply_to_comment."""
+
+    __tablename__ = "comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    section: Mapped[int | None] = mapped_column(Integer)  # 0: title and executive summary; None: unknown
+    target: Mapped[str] = mapped_column(String(10))  # text, table or chart
+    target_ref: Mapped[str] = mapped_column(String(80), default="")  # table: its number in the report; chart: name
+    quote: Mapped[str] = mapped_column(Text, default="")
+    prefix: Mapped[str] = mapped_column(String(200), default="")
+    suffix: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(200))
+    author_name: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open, sent (to the agent), answered
+    reply: Mapped[str | None] = mapped_column(Text)  # the agent's answer
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

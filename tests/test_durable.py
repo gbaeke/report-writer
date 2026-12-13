@@ -183,3 +183,63 @@ def test_file_space(settings, session_factory):
         worker.stop()
         sdk.close()
         pool.close()
+
+
+def test_a_revision_continues_the_same_conversation(settings, session_factory):
+    """A second round is a new Durable Task instance on the same LangGraph thread: the agent gets the comments as
+    the next turn of its own conversation, so it still knows the first round."""
+    settings = settings.model_copy(update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test"})
+    progress = Progress(session_factory, "e2e-worker")
+    model = scripted(
+        [
+            call("save_section", "c1", index=1, title="Market", markdown="First draft."),
+            call("save_report", "c2", title="EV", summary="- One"),
+            AIMessage("Version 1 is ready."),
+            call("save_section", "c3", index=1, title="Market", markdown="Revised after the comment."),
+            call("save_report", "c4", title="EV", summary="- One, revised"),
+            AIMessage("Version 2 is ready."),
+        ]
+    )
+    graph_name = f"e2e_{uuid.uuid4().hex[:8]}"
+    pool = checkpoint_pool(settings)
+    checkpointer = make_checkpointer(pool)
+    worker = DurableTaskSchedulerWorker(**dts_options(settings))
+    register(build_agent(model, progress), checkpointer, graph_name).register(worker)
+    worker.start()
+    sdk = DurableTaskSchedulerClient(**dts_options(settings))
+    try:
+        runner = DurableRunner(
+            register(build_agent(scripted([]), progress), checkpointer, graph_name), sdk, checkpointer
+        )
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
+        with session_factory() as s:
+            s.add(Run(id=run_id, definition={}, title="t", status="running", submitted_at=datetime.now(UTC)))
+            s.commit()
+        runner.start(run_id, "Write version 1.")
+        assert wait_for(lambda: runner.state(run_id), lambda st: st.status != "running").status == "completed"
+
+        second = f"{run_id}-r2"
+        runner.start(second, "Comment on section 1: make it better.", thread_id=run_id)
+        state = wait_for(lambda: runner.state(second, run_id), lambda st: st.status != "running")
+        assert state.status == "completed", state.error
+
+        reader = build_agent(scripted([]), progress, checkpointer=checkpointer)
+        messages = reader.get_state({"configurable": {"thread_id": run_id}}).values["messages"]
+        said = [m.content for m in messages if m.type in ("human", "ai") and m.content]
+        assert said == [
+            "Write version 1.",
+            "Version 1 is ready.",
+            "Comment on section 1: make it better.",
+            "Version 2 is ready.",
+        ]
+        with session_factory() as s:
+            assert (
+                s.scalar(select(RunSection.markdown).where(RunSection.run_id == run_id)) == "Revised after the comment."
+            )
+
+        runner.delete(run_id, [run_id, second])
+        assert runner.state(second).status == "missing"
+    finally:
+        worker.stop()
+        sdk.close()
+        pool.close()

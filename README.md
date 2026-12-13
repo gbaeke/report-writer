@@ -14,6 +14,9 @@ with the agent's state in PostgreSQL.
    **Tables and charts**: per definition, allow or switch off Markdown tables and charts. When allowed, the agent
    decides while planning which sections earn one. Charts are a small validated spec (column, horizontal bar, line,
    optionally stacked) rendered to SVG on the server, the same on the page and in the PDF.
+   **Review**: on a finished report, select text (also inside a table) or use the button on a table or chart to add
+   comments, then "Update report". The same agent writes the next version in the same conversation and answers every
+   comment; earlier versions stay readable with the comments and replies that led to the next one.
 2. **Start** a run. It belongs to the scheduler and the workers, not to your browser: close the tab and come back
    whenever you like.
 3. **Follow it**: status, the agent's plan, a timeline of every step (with the worker that did it), sections as they

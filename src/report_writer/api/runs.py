@@ -6,7 +6,7 @@ Access: a run belongs to the user who started it. Users see and act on their own
 
 import re
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,7 +17,7 @@ from ..auth import User, UserDep
 from ..config import Settings
 from ..db import SessionDep
 from ..durable import Runner
-from ..models import ReportDefinition, Run, RunChart, RunEvent, RunSection
+from ..models import Comment, ReportDefinition, ReportVersion, Run, RunChart, RunEvent, RunSection
 from .definitions import DefinitionIn
 from .errors import ApiError, get_or_404
 
@@ -80,6 +80,7 @@ class TodoOut(BaseModel):
 class RunDetail(RunSummary):
     definition: DefinitionIn
     note: str  # extra instructions given when this run was started
+    version: int  # the round being written (or the latest finished one)
     report: str | None
     stalled: bool
     throttled: bool  # the model is rate limiting this run right now: slower, retrying by itself
@@ -95,6 +96,42 @@ class RunFileOut(BaseModel):
 
 class RunFileContent(RunFileOut):
     content: str
+
+
+class CommentIn(BaseModel):
+    section: int | None = Field(default=None, ge=0)  # 0: title and executive summary
+    target: Literal["text", "table", "chart"]
+    target_ref: str = Field(default="", max_length=80)  # table: its number in the report; chart: its name
+    quote: str = Field(default="", max_length=2000)  # text: the selected words
+    prefix: str = Field(default="", max_length=200)  # a few words before and after, to find a repeated phrase
+    suffix: str = Field(default="", max_length=200)
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class CommentEdit(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class CommentOut(CommentIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    version: int
+    author_name: str
+    status: str  # open, sent (the agent is working on it), answered
+    reply: str | None
+    created_at: datetime
+
+
+class VersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    version: int
+    created_at: datetime
+
+
+class VersionDetail(VersionOut):
+    report: str
 
 
 class AnswerIn(BaseModel):
@@ -115,6 +152,7 @@ def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
             **summary(run, runs.queue_positions(session)).model_dump(),
             "definition": run.definition,
             "note": run.definition.get("note", ""),
+            "version": run.version,
             "report": run.report,
             "stalled": runs.is_stalled(session, run, settings.stall_after_seconds),
             "throttled": runs.is_throttled(session, run),
@@ -267,11 +305,86 @@ def _charts(session: SessionDep, run_id: str) -> list[RunChart]:
     response_class=Response,
     responses={200: {"content": {"image/svg+xml": {}}, "description": "The chart as SVG"}},
 )
-def chart_svg(run_id: str, name: str, session: SessionDep, user: UserDep) -> Response:
-    """A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name)."""
+def chart_svg(run_id: str, name: str, session: SessionDep, user: UserDep, version: int | None = None) -> Response:
+    """A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name). With
+    `version`: the chart as it was in that version of the report."""
     run = _run(session, run_id, user)
-    chart = session.get(RunChart, (run.id, name))
-    if chart is None:
+    if version is not None:
+        saved = session.get(ReportVersion, (run.id, version))
+        spec = (saved.charts or {}).get(name) if saved else None
+    else:
+        chart = session.get(RunChart, (run.id, name))
+        spec = chart.spec if chart else None
+    if spec is None:
         raise ApiError("not_found", f"No chart {name} in this run", 404)
-    svg = charts.render(charts.ChartSpec.model_validate(chart.spec))
+    svg = charts.render(charts.ChartSpec.model_validate(spec))
     return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=5"})
+
+
+# ---- review: comments, revisions, versions ------------------------------------------------------------------------
+
+
+@router.get("/runs/{run_id}/comments")
+def list_comments(run_id: str, session: SessionDep, user: UserDep) -> list[CommentOut]:
+    """Every comment on every version, oldest first, with the agent's replies."""
+    run = _run(session, run_id, user)
+    rows = session.scalars(select(Comment).where(Comment.run_id == run.id).order_by(Comment.id))
+    return [CommentOut.model_validate(c) for c in rows]
+
+
+@router.post("/runs/{run_id}/comments", status_code=201)
+def add_comment(run_id: str, data: CommentIn, session: SessionDep, user: UserDep) -> CommentOut:
+    run = _run(session, run_id, user)
+    if run.status != "completed":
+        raise ApiError("not_finished", "Comments go on a finished report.", 409)
+    comment = Comment(**data.model_dump(), run_id=run.id, version=run.version, author=user.id, author_name=user.name)
+    session.add(comment)
+    session.commit()
+    return CommentOut.model_validate(comment)
+
+
+def _open_comment(session: SessionDep, run: Run, comment_id: int) -> Comment:
+    comment = session.get(Comment, comment_id)
+    if comment is None or comment.run_id != run.id:
+        raise ApiError("not_found", f"Comment {comment_id} not found", 404)
+    if comment.status != "open":
+        raise ApiError("sent", "This comment was already sent to the agent.", 409)
+    return comment
+
+
+@router.patch("/runs/{run_id}/comments/{comment_id}")
+def edit_comment(run_id: str, comment_id: int, data: CommentEdit, session: SessionDep, user: UserDep) -> CommentOut:
+    comment = _open_comment(session, _run(session, run_id, user), comment_id)
+    comment.body = data.body
+    session.commit()
+    return CommentOut.model_validate(comment)
+
+
+@router.delete("/runs/{run_id}/comments/{comment_id}", status_code=204)
+def delete_comment(run_id: str, comment_id: int, session: SessionDep, user: UserDep) -> None:
+    session.delete(_open_comment(session, _run(session, run_id, user), comment_id))
+    session.commit()
+
+
+@router.post("/runs/{run_id}/revise")
+def revise_run(run_id: str, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep) -> RunDetail:
+    """Update the report: the open comments go to the agent as the next round of the same conversation."""
+    run = _run(session, run_id, user)
+    runs.revise(session, runner, run, limits(settings))
+    return detail(session, run, settings)
+
+
+@router.get("/runs/{run_id}/versions")
+def list_versions(run_id: str, session: SessionDep, user: UserDep) -> list[VersionOut]:
+    run = _run(session, run_id, user)
+    rows = session.scalars(select(ReportVersion).where(ReportVersion.run_id == run.id).order_by(ReportVersion.version))
+    return [VersionOut.model_validate(v) for v in rows]
+
+
+@router.get("/runs/{run_id}/versions/{version}")
+def get_version(run_id: str, version: int, session: SessionDep, user: UserDep) -> VersionDetail:
+    run = _run(session, run_id, user)
+    saved = session.get(ReportVersion, (run.id, version))
+    if saved is None:
+        raise ApiError("not_found", f"No version {version} of this report", 404)
+    return VersionDetail.model_validate(saved)

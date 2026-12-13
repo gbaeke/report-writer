@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AnswerRunData, AnswerRunErrors, AnswerRunResponses, CancelRunData, CancelRunErrors, CancelRunResponses, ChartSvgData, ChartSvgErrors, ChartSvgResponses, CreateDefinitionData, CreateDefinitionErrors, CreateDefinitionResponses, DeleteDefinitionData, DeleteDefinitionErrors, DeleteDefinitionResponses, DeleteFileData, DeleteFileErrors, DeleteFileResponses, DeleteRunData, DeleteRunErrors, DeleteRunResponses, GetDefinitionData, GetDefinitionErrors, GetDefinitionResponses, GetRunData, GetRunErrors, GetRunResponses, HealthData, HealthResponses, InfoData, InfoResponses, KillWorkerData, KillWorkerErrors, KillWorkerResponses, ListDefinitionsData, ListDefinitionsResponses, ListRunFilesData, ListRunFilesErrors, ListRunFilesResponses, ListRunsData, ListRunsResponses, MeData, MeResponses, ReadRunFileData, ReadRunFileErrors, ReadRunFileResponses, ReportPdfData, ReportPdfErrors, ReportPdfResponses, StartRunData, StartRunErrors, StartRunResponses, UpdateDefinitionData, UpdateDefinitionErrors, UpdateDefinitionResponses, UploadFileData, UploadFileErrors, UploadFileResponses } from './types.gen';
+import type { AddCommentData, AddCommentErrors, AddCommentResponses, AnswerRunData, AnswerRunErrors, AnswerRunResponses, CancelRunData, CancelRunErrors, CancelRunResponses, ChartSvgData, ChartSvgErrors, ChartSvgResponses, CreateDefinitionData, CreateDefinitionErrors, CreateDefinitionResponses, DeleteCommentData, DeleteCommentErrors, DeleteCommentResponses, DeleteDefinitionData, DeleteDefinitionErrors, DeleteDefinitionResponses, DeleteFileData, DeleteFileErrors, DeleteFileResponses, DeleteRunData, DeleteRunErrors, DeleteRunResponses, EditCommentData, EditCommentErrors, EditCommentResponses, GetDefinitionData, GetDefinitionErrors, GetDefinitionResponses, GetRunData, GetRunErrors, GetRunResponses, GetVersionData, GetVersionErrors, GetVersionResponses, HealthData, HealthResponses, InfoData, InfoResponses, KillWorkerData, KillWorkerErrors, KillWorkerResponses, ListCommentsData, ListCommentsErrors, ListCommentsResponses, ListDefinitionsData, ListDefinitionsResponses, ListRunFilesData, ListRunFilesErrors, ListRunFilesResponses, ListRunsData, ListRunsResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MeData, MeResponses, ReadRunFileData, ReadRunFileErrors, ReadRunFileResponses, ReportPdfData, ReportPdfErrors, ReportPdfResponses, ReviseRunData, ReviseRunErrors, ReviseRunResponses, StartRunData, StartRunErrors, StartRunResponses, UpdateDefinitionData, UpdateDefinitionErrors, UpdateDefinitionResponses, UploadFileData, UploadFileErrors, UploadFileResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -175,6 +175,60 @@ export const reportPdf = <ThrowOnError extends boolean = false>(options: Options
 /**
  * Chart Svg
  *
- * A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name).
+ * A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name). With
+ * `version`: the chart as it was in that version of the report.
  */
 export const chartSvg = <ThrowOnError extends boolean = false>(options: Options<ChartSvgData, ThrowOnError>): RequestResult<ChartSvgResponses, ChartSvgErrors, ThrowOnError> => (options.client ?? client).get<ChartSvgResponses, ChartSvgErrors, ThrowOnError>({ url: '/api/runs/{run_id}/charts/{name}.svg', ...options });
+
+/**
+ * List Comments
+ *
+ * Every comment on every version, oldest first, with the agent's replies.
+ */
+export const listComments = <ThrowOnError extends boolean = false>(options: Options<ListCommentsData, ThrowOnError>): RequestResult<ListCommentsResponses, ListCommentsErrors, ThrowOnError> => (options.client ?? client).get<ListCommentsResponses, ListCommentsErrors, ThrowOnError>({ url: '/api/runs/{run_id}/comments', ...options });
+
+/**
+ * Add Comment
+ */
+export const addComment = <ThrowOnError extends boolean = false>(options: Options<AddCommentData, ThrowOnError>): RequestResult<AddCommentResponses, AddCommentErrors, ThrowOnError> => (options.client ?? client).post<AddCommentResponses, AddCommentErrors, ThrowOnError>({
+    url: '/api/runs/{run_id}/comments',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete Comment
+ */
+export const deleteComment = <ThrowOnError extends boolean = false>(options: Options<DeleteCommentData, ThrowOnError>): RequestResult<DeleteCommentResponses, DeleteCommentErrors, ThrowOnError> => (options.client ?? client).delete<DeleteCommentResponses, DeleteCommentErrors, ThrowOnError>({ url: '/api/runs/{run_id}/comments/{comment_id}', ...options });
+
+/**
+ * Edit Comment
+ */
+export const editComment = <ThrowOnError extends boolean = false>(options: Options<EditCommentData, ThrowOnError>): RequestResult<EditCommentResponses, EditCommentErrors, ThrowOnError> => (options.client ?? client).patch<EditCommentResponses, EditCommentErrors, ThrowOnError>({
+    url: '/api/runs/{run_id}/comments/{comment_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Revise Run
+ *
+ * Update the report: the open comments go to the agent as the next round of the same conversation.
+ */
+export const reviseRun = <ThrowOnError extends boolean = false>(options: Options<ReviseRunData, ThrowOnError>): RequestResult<ReviseRunResponses, ReviseRunErrors, ThrowOnError> => (options.client ?? client).post<ReviseRunResponses, ReviseRunErrors, ThrowOnError>({ url: '/api/runs/{run_id}/revise', ...options });
+
+/**
+ * List Versions
+ */
+export const listVersions = <ThrowOnError extends boolean = false>(options: Options<ListVersionsData, ThrowOnError>): RequestResult<ListVersionsResponses, ListVersionsErrors, ThrowOnError> => (options.client ?? client).get<ListVersionsResponses, ListVersionsErrors, ThrowOnError>({ url: '/api/runs/{run_id}/versions', ...options });
+
+/**
+ * Get Version
+ */
+export const getVersion = <ThrowOnError extends boolean = false>(options: Options<GetVersionData, ThrowOnError>): RequestResult<GetVersionResponses, GetVersionErrors, ThrowOnError> => (options.client ?? client).get<GetVersionResponses, GetVersionErrors, ThrowOnError>({ url: '/api/runs/{run_id}/versions/{version}', ...options });

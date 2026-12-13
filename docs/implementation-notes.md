@@ -31,6 +31,16 @@ How things actually work under the hood, where that isn't what you'd guess from 
 
 ## Durable execution
 
+- **A revision is a new instance on the same thread.** Round 1 runs as instance `run-x`; "Update report" starts
+  instance `run-x-r2` with `thread_id=run-x`, so the comments arrive as the next turn of the agent's own
+  conversation: it still knows its sources, notes and reasoning. `runs.instance` is the current round's instance
+  (status, answers, cancel follow it); deleting a run purges every round's instance. The message for a round waits
+  in `runs.pending_input` until admission submits it.
+- **Comments are anchored to rendered text, not Markdown.** A text comment stores the quote plus ~40 characters
+  before and after; the page finds the best-matching occurrence again and marks it with the CSS Custom Highlight API,
+  so the rendered DOM is never changed. Tables are numbered in order in the report, charts go by name. Comments
+  belong to the version they were made on; the next version starts without open comments.
+
 - **Every model call and every tool call is a separate scheduler activity.** That's why a run hops between workers
   without a crash: whichever worker asks first gets the next step. A crash redoes only the step that was cut off.
 - **`ask_user` is a LangGraph `interrupt()`.** The orchestration waits for an external event `resume:<id>`, with no

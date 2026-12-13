@@ -20,24 +20,26 @@ class FakeRunner:
         self.deleted: list[str] = []
         self.fail_start = False
         self.files: dict[str, dict[str, str]] = {}
+        self.purged: list[str] = []
 
-    def start(self, run_id: str, brief: str) -> None:
+    def start(self, instance_id: str, message: str, thread_id: str | None = None) -> None:
         if self.fail_start:
             raise RuntimeError("scheduler unreachable")
-        self.started[run_id] = brief
+        self.started[instance_id] = message
 
-    def state(self, run_id: str) -> RunState:
-        return self.states.get(run_id, RunState("running"))
+    def state(self, instance_id: str, thread_id: str | None = None) -> RunState:
+        return self.states.get(instance_id, RunState("running"))
 
-    def answer(self, run_id: str, question_id: str, answer: str) -> None:
-        self.answers.append((run_id, question_id, answer))
+    def answer(self, instance_id: str, question_id: str, answer: str, thread_id: str | None = None) -> None:
+        self.answers.append((instance_id, question_id, answer))
 
-    def cancel(self, run_id: str) -> None:
-        self.cancelled.append(run_id)
-        self.states[run_id] = RunState("cancelled")
+    def cancel(self, instance_id: str) -> None:
+        self.cancelled.append(instance_id)
+        self.states[instance_id] = RunState("cancelled")
 
-    def delete(self, run_id: str) -> None:
-        self.deleted.append(run_id)
+    def delete(self, thread_id: str, instance_ids: list[str] | None = None) -> None:
+        self.deleted.append(thread_id)
+        self.purged.extend(instance_ids or [thread_id])
 
     # the run's file space, in memory: {run_id: {path: text}}
     def put_sources(self, run_id: str, documents: dict[str, str]) -> None:

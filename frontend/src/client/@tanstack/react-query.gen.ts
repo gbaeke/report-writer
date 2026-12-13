@@ -3,8 +3,8 @@
 import { type DefaultError, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { answerRun, cancelRun, chartSvg, createDefinition, deleteDefinition, deleteFile, deleteRun, getDefinition, getRun, health, info, killWorker, listDefinitions, listRunFiles, listRuns, me, type Options, readRunFile, reportPdf, startRun, updateDefinition, uploadFile } from '../sdk.gen';
-import type { AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, ChartSvgData, ChartSvgError, ChartSvgResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
+import { addComment, answerRun, cancelRun, chartSvg, createDefinition, deleteComment, deleteDefinition, deleteFile, deleteRun, editComment, getDefinition, getRun, getVersion, health, info, killWorker, listComments, listDefinitions, listRunFiles, listRuns, listVersions, me, type Options, readRunFile, reportPdf, reviseRun, startRun, updateDefinition, uploadFile } from '../sdk.gen';
+import type { AddCommentData, AddCommentError, AddCommentResponse, AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, ChartSvgData, ChartSvgError, ChartSvgResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteCommentData, DeleteCommentError, DeleteCommentResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, EditCommentData, EditCommentError, EditCommentResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, GetVersionData, GetVersionError, GetVersionResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListCommentsData, ListCommentsError, ListCommentsResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, ReviseRunData, ReviseRunError, ReviseRunResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -411,7 +411,8 @@ export const chartSvgQueryKey = (options: Options<ChartSvgData>) => createQueryK
 /**
  * Chart Svg
  *
- * A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name).
+ * A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name). With
+ * `version`: the chart as it was in that version of the report.
  */
 export const chartSvgOptions = (options: Options<ChartSvgData>) => queryOptions<ChartSvgResponse, ChartSvgError, ChartSvgResponse, ReturnType<typeof chartSvgQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -424,4 +425,130 @@ export const chartSvgOptions = (options: Options<ChartSvgData>) => queryOptions<
         return data;
     },
     queryKey: chartSvgQueryKey(options)
+});
+
+export const listCommentsQueryKey = (options: Options<ListCommentsData>) => createQueryKey('listComments', options);
+
+/**
+ * List Comments
+ *
+ * Every comment on every version, oldest first, with the agent's replies.
+ */
+export const listCommentsOptions = (options: Options<ListCommentsData>) => queryOptions<ListCommentsResponse, ListCommentsError, ListCommentsResponse, ReturnType<typeof listCommentsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listComments({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listCommentsQueryKey(options)
+});
+
+/**
+ * Add Comment
+ */
+export const addCommentMutation = (options?: Partial<Options<AddCommentData>>): UseMutationOptions<AddCommentResponse, AddCommentError, Options<AddCommentData>> => {
+    const mutationOptions: UseMutationOptions<AddCommentResponse, AddCommentError, Options<AddCommentData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await addComment({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Delete Comment
+ */
+export const deleteCommentMutation = (options?: Partial<Options<DeleteCommentData>>): UseMutationOptions<DeleteCommentResponse, DeleteCommentError, Options<DeleteCommentData>> => {
+    const mutationOptions: UseMutationOptions<DeleteCommentResponse, DeleteCommentError, Options<DeleteCommentData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteComment({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Edit Comment
+ */
+export const editCommentMutation = (options?: Partial<Options<EditCommentData>>): UseMutationOptions<EditCommentResponse, EditCommentError, Options<EditCommentData>> => {
+    const mutationOptions: UseMutationOptions<EditCommentResponse, EditCommentError, Options<EditCommentData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await editComment({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Revise Run
+ *
+ * Update the report: the open comments go to the agent as the next round of the same conversation.
+ */
+export const reviseRunMutation = (options?: Partial<Options<ReviseRunData>>): UseMutationOptions<ReviseRunResponse, ReviseRunError, Options<ReviseRunData>> => {
+    const mutationOptions: UseMutationOptions<ReviseRunResponse, ReviseRunError, Options<ReviseRunData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await reviseRun({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const listVersionsQueryKey = (options: Options<ListVersionsData>) => createQueryKey('listVersions', options);
+
+/**
+ * List Versions
+ */
+export const listVersionsOptions = (options: Options<ListVersionsData>) => queryOptions<ListVersionsResponse, ListVersionsError, ListVersionsResponse, ReturnType<typeof listVersionsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listVersions({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listVersionsQueryKey(options)
+});
+
+export const getVersionQueryKey = (options: Options<GetVersionData>) => createQueryKey('getVersion', options);
+
+/**
+ * Get Version
+ */
+export const getVersionOptions = (options: Options<GetVersionData>) => queryOptions<GetVersionResponse, GetVersionError, GetVersionResponse, ReturnType<typeof getVersionQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getVersion({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getVersionQueryKey(options)
 });

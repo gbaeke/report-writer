@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Run, RunChart, RunEvent, RunSection
+from .models import Comment, Run, RunChart, RunEvent, RunSection
 
 
 def default_worker_name() -> str:
@@ -71,6 +71,16 @@ class Progress:
         stmt = insert(RunChart).values(run_id=run_id, name=name, spec=spec)
         with self.session_factory.begin() as s:
             s.execute(stmt.on_conflict_do_update(index_elements=["run_id", "name"], set_={"spec": spec}))
+
+    def reply_comment(self, run_id: str, comment_id: int, reply: str) -> bool:
+        """The agent's answer to a comment it was sent. False if this run has no such comment."""
+        stmt = (
+            update(Comment)
+            .where(Comment.id == comment_id, Comment.run_id == run_id, Comment.status.in_(("sent", "answered")))
+            .values(reply=reply, status="answered")
+        )
+        with self.session_factory.begin() as s:
+            return s.execute(stmt).rowcount > 0  # pyright: ignore[reportAttributeAccessIssue]
 
     def chart_names(self, run_id: str) -> set[str]:
         with self.session_factory() as s:

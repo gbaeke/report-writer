@@ -43,6 +43,108 @@ export type BodyUploadFile = {
 };
 
 /**
+ * CommentEdit
+ */
+export type CommentEdit = {
+    /**
+     * Body
+     */
+    body: string;
+};
+
+/**
+ * CommentIn
+ */
+export type CommentIn = {
+    /**
+     * Section
+     */
+    section?: number | null;
+    /**
+     * Target
+     */
+    target: 'text' | 'table' | 'chart';
+    /**
+     * Target Ref
+     */
+    target_ref?: string;
+    /**
+     * Quote
+     */
+    quote?: string;
+    /**
+     * Prefix
+     */
+    prefix?: string;
+    /**
+     * Suffix
+     */
+    suffix?: string;
+    /**
+     * Body
+     */
+    body: string;
+};
+
+/**
+ * CommentOut
+ */
+export type CommentOut = {
+    /**
+     * Section
+     */
+    section?: number | null;
+    /**
+     * Target
+     */
+    target: 'text' | 'table' | 'chart';
+    /**
+     * Target Ref
+     */
+    target_ref?: string;
+    /**
+     * Quote
+     */
+    quote?: string;
+    /**
+     * Prefix
+     */
+    prefix?: string;
+    /**
+     * Suffix
+     */
+    suffix?: string;
+    /**
+     * Body
+     */
+    body: string;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Version
+     */
+    version: number;
+    /**
+     * Author Name
+     */
+    author_name: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Reply
+     */
+    reply: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
  * DefinitionIn
  */
 export type DefinitionIn = {
@@ -269,6 +371,10 @@ export type RunDetail = {
      */
     note: string;
     /**
+     * Version
+     */
+    version: number;
+    /**
      * Report
      */
     report: string | null;
@@ -494,6 +600,38 @@ export type ValidationError = {
     ctx?: {
         [key: string]: unknown;
     };
+};
+
+/**
+ * VersionDetail
+ */
+export type VersionDetail = {
+    /**
+     * Version
+     */
+    version: number;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Report
+     */
+    report: string;
+};
+
+/**
+ * VersionOut
+ */
+export type VersionOut = {
+    /**
+     * Version
+     */
+    version: number;
+    /**
+     * Created At
+     */
+    created_at: string;
 };
 
 export type HealthData = {
@@ -1052,7 +1190,12 @@ export type ChartSvgData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Version
+         */
+        version?: number | null;
+    };
     url: '/api/runs/{run_id}/charts/{name}.svg';
 };
 
@@ -1073,3 +1216,229 @@ export type ChartSvgResponses = {
 };
 
 export type ChartSvgResponse = ChartSvgResponses[keyof ChartSvgResponses];
+
+export type ListCommentsData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/comments';
+};
+
+export type ListCommentsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCommentsError = ListCommentsErrors[keyof ListCommentsErrors];
+
+export type ListCommentsResponses = {
+    /**
+     * Response List Comments
+     *
+     * Successful Response
+     */
+    200: Array<CommentOut>;
+};
+
+export type ListCommentsResponse = ListCommentsResponses[keyof ListCommentsResponses];
+
+export type AddCommentData = {
+    body: CommentIn;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/comments';
+};
+
+export type AddCommentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddCommentError = AddCommentErrors[keyof AddCommentErrors];
+
+export type AddCommentResponses = {
+    /**
+     * Successful Response
+     */
+    201: CommentOut;
+};
+
+export type AddCommentResponse = AddCommentResponses[keyof AddCommentResponses];
+
+export type DeleteCommentData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+        /**
+         * Comment Id
+         */
+        comment_id: number;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/comments/{comment_id}';
+};
+
+export type DeleteCommentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteCommentError = DeleteCommentErrors[keyof DeleteCommentErrors];
+
+export type DeleteCommentResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteCommentResponse = DeleteCommentResponses[keyof DeleteCommentResponses];
+
+export type EditCommentData = {
+    body: CommentEdit;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+        /**
+         * Comment Id
+         */
+        comment_id: number;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/comments/{comment_id}';
+};
+
+export type EditCommentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type EditCommentError = EditCommentErrors[keyof EditCommentErrors];
+
+export type EditCommentResponses = {
+    /**
+     * Successful Response
+     */
+    200: CommentOut;
+};
+
+export type EditCommentResponse = EditCommentResponses[keyof EditCommentResponses];
+
+export type ReviseRunData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/revise';
+};
+
+export type ReviseRunErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReviseRunError = ReviseRunErrors[keyof ReviseRunErrors];
+
+export type ReviseRunResponses = {
+    /**
+     * Successful Response
+     */
+    200: RunDetail;
+};
+
+export type ReviseRunResponse = ReviseRunResponses[keyof ReviseRunResponses];
+
+export type ListVersionsData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/versions';
+};
+
+export type ListVersionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListVersionsError = ListVersionsErrors[keyof ListVersionsErrors];
+
+export type ListVersionsResponses = {
+    /**
+     * Response List Versions
+     *
+     * Successful Response
+     */
+    200: Array<VersionOut>;
+};
+
+export type ListVersionsResponse = ListVersionsResponses[keyof ListVersionsResponses];
+
+export type GetVersionData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+        /**
+         * Version
+         */
+        version: number;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/versions/{version}';
+};
+
+export type GetVersionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetVersionError = GetVersionErrors[keyof GetVersionErrors];
+
+export type GetVersionResponses = {
+    /**
+     * Successful Response
+     */
+    200: VersionDetail;
+};
+
+export type GetVersionResponse = GetVersionResponses[keyof GetVersionResponses];

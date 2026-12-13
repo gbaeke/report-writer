@@ -84,6 +84,7 @@ def test_offers_only_its_own_tools(session_factory, progress):
         "save_chart",
         "save_report",
         "ask_user",
+        "reply_to_comment",
     }
     assert tool_results(result) == ["Tool ls is not available."]
 
