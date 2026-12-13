@@ -223,6 +223,9 @@ export const infoOptions = (options?: Options<InfoData>) => queryOptions<InfoRes
 
 /**
  * Start Run
+ *
+ * Start a run. Optional files and a note apply to this run only; the definition's own files come along too.
+ * Files are converted before the run exists, so an unreadable one is refused without leaving a run behind.
  */
 export const startRunMutation = (options?: Partial<Options<StartRunData>>): UseMutationOptions<StartRunResponse, StartRunError, Options<StartRunData>> => {
     const mutationOptions: UseMutationOptions<StartRunResponse, StartRunError, Options<StartRunData>> = {

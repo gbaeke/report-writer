@@ -114,6 +114,11 @@ export function RunPage() {
       </header>
 
       {r.status === 'waiting' && r.question && <QuestionCard runId={r.id} question={r.question} onAnswered={update} />}
+      {r.note && (
+        <p className="card py-2 text-sm">
+          <span className="font-medium">Note for this report:</span> <span className="text-fg-muted">{r.note}</span>
+        </p>
+      )}
       {r.queue_position != null && (
         <Banner tone="info" icon={Clock} title="Waiting for a free slot">
           {r.queue_position === 0 ? 'This run is next in line.' : `${r.queue_position} runs are ahead of this one.`} To

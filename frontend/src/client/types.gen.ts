@@ -15,6 +15,24 @@ export type AnswerIn = {
 };
 
 /**
+ * Body_start_run
+ */
+export type BodyStartRun = {
+    /**
+     * Files
+     *
+     * Documents for this run only
+     */
+    files?: Array<Blob | File>;
+    /**
+     * Note
+     *
+     * Extra instructions for this run
+     */
+    note?: string;
+};
+
+/**
  * Body_upload_file
  */
 export type BodyUploadFile = {
@@ -230,6 +248,10 @@ export type RunDetail = {
      */
     queue_position?: number | null;
     definition: DefinitionIn;
+    /**
+     * Note
+     */
+    note: string;
     /**
      * Report
      */
@@ -708,7 +730,7 @@ export type InfoResponses = {
 export type InfoResponse = InfoResponses[keyof InfoResponses];
 
 export type StartRunData = {
-    body?: never;
+    body?: BodyStartRun;
     path: {
         /**
          * Definition Id

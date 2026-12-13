@@ -58,6 +58,8 @@ def brief(d: dict[str, Any]) -> str:
         lines.append("Split the length over the sections and write each at its full length the first time.")
     if d["guidance"]:
         lines.append(f"Guidance: {d['guidance']}")
+    if d.get("note"):
+        lines.append(f"Instructions for this report: {d['note']}")
     if d.get("sources"):
         lines.append(
             "Source documents (Markdown, in /sources/): "
@@ -90,7 +92,10 @@ def start_run(
     limits: Limits,
     owner: str = "demo",
     owner_name: str = "",
+    extra: dict[str, str] | None = None,
+    note: str = "",
 ) -> Run:
+    """`extra` (original name -> Markdown) and `note` belong to this run only, next to the definition's own files."""
     data = snapshot(definition)
     documents = {
         source_name(f.name): f.markdown
@@ -98,7 +103,10 @@ def start_run(
             select(SourceFile).where(SourceFile.definition_id == definition.id).order_by(SourceFile.name)
         )
     }
+    for name, text in (extra or {}).items():
+        documents[_unique(source_name(name), documents)] = text
     data["sources"] = list(documents)
+    data["note"] = note.strip()
     run = Run(
         id=f"run-{uuid.uuid4().hex[:12]}",
         definition_id=definition.id,
@@ -117,6 +125,14 @@ def start_run(
     if run.status == "failed":
         raise ApiError("start_failed", run.error or "Could not start the run", 502)
     return run
+
+
+def _unique(name: str, taken: dict[str, str]) -> str:
+    """A run file with the same name as a definition file gets a suffix instead of replacing it."""
+    stem, n = name.removesuffix(".md"), 2
+    while name in taken:
+        name, n = f"{stem} ({n}).md", n + 1
+    return name
 
 
 def admit(session: Session, runner: Runner, limits: Limits) -> None:

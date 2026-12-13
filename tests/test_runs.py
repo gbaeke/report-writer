@@ -313,3 +313,31 @@ def test_source_documents_reach_the_run_and_the_report_downloads_as_pdf(client, 
     Progress(session_factory).save_report(rid, "EV charging", "- Growing")
     pdf = client.get(f"/api/runs/{rid}/report.pdf")
     assert pdf.headers["content-type"] == "application/pdf" and pdf.content.startswith(b"%PDF")
+
+
+def test_files_and_a_note_for_one_run_only(client, runner):
+    definition = client.post("/api/definitions", json=DEFINITION).json()
+    client.post(
+        f"/api/definitions/{definition['id']}/files", files={"file": ("brief.txt", b"General brief", "text/plain")}
+    )
+    res = client.post(
+        f"/api/definitions/{definition['id']}/runs",
+        files=[
+            ("files", ("brief.txt", b"This run's brief", "text/plain")),
+            ("files", ("q4.csv", b"q,v\n4,9\n", "text/csv")),
+        ],
+        data={"note": "Focus on Q4"},
+    )
+    assert res.status_code == 201, res.text
+    run = res.json()
+    assert run["note"] == "Focus on Q4"
+    assert "Instructions for this report: Focus on Q4" in runner.started[run["id"]]
+    paths = sorted(f["path"] for f in client.get(f"/api/runs/{run['id']}/files").json())
+    assert paths == ["/sources/brief.txt (2).md", "/sources/brief.txt.md", "/sources/q4.csv.md"]
+    # the next run of the same definition gets only the definition's own file
+    other = client.post(f"/api/definitions/{definition['id']}/runs").json()["id"]
+    assert [f["path"] for f in client.get(f"/api/runs/{other}/files").json()] == ["/sources/brief.txt.md"]
+
+    bad = client.post(f"/api/definitions/{definition['id']}/runs", files=[("files", ("x.exe", b"MZ", "application/x"))])
+    assert bad.status_code == 422
+    assert len(client.get("/api/runs").json()) == 2  # a refused file leaves no run behind

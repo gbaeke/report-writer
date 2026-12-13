@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -79,6 +79,7 @@ class TodoOut(BaseModel):
 
 class RunDetail(RunSummary):
     definition: DefinitionIn
+    note: str  # extra instructions given when this run was started
     report: str | None
     stalled: bool
     throttled: bool  # the model is rate limiting this run right now: slower, retrying by itself
@@ -113,6 +114,7 @@ def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
         {
             **summary(run, runs.queue_positions(session)).model_dump(),
             "definition": run.definition,
+            "note": run.definition.get("note", ""),
             "report": run.report,
             "stalled": runs.is_stalled(session, run, settings.stall_after_seconds),
             "throttled": runs.is_throttled(session, run),
@@ -146,10 +148,27 @@ def info(settings: SettingsDep) -> InfoOut:
 
 @router.post("/definitions/{definition_id}/runs", status_code=201)
 def start_run(
-    definition_id: int, session: SessionDep, runner: RunnerDep, settings: SettingsDep, user: UserDep
+    definition_id: int,
+    session: SessionDep,
+    runner: RunnerDep,
+    settings: SettingsDep,
+    user: UserDep,
+    files: Annotated[list[UploadFile], File(description="Documents for this run only")] = [],  # noqa: B006
+    note: Annotated[str, Form(max_length=2000, description="Extra instructions for this run")] = "",
 ) -> RunDetail:
+    """Start a run. Optional files and a note apply to this run only; the definition's own files come along too.
+    Files are converted before the run exists, so an unreadable one is refused without leaving a run behind."""
     definition = get_or_404(session, ReportDefinition, definition_id)
-    run = runs.start_run(session, runner, definition, limits(settings), owner=user.id, owner_name=user.name)
+    extra: dict[str, str] = {}
+    for file in files:
+        name = (file.filename or "document").strip()
+        try:
+            extra[name] = documents.to_markdown(name, file.file.read(documents.MAX_BYTES + 1))
+        except documents.DocumentError as e:
+            raise ApiError("unreadable_file", str(e), 422) from e
+    run = runs.start_run(
+        session, runner, definition, limits(settings), owner=user.id, owner_name=user.name, extra=extra, note=note
+    )
     return detail(session, run, settings)
 
 

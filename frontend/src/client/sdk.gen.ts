@@ -99,8 +99,19 @@ export const info = <ThrowOnError extends boolean = false>(options?: Options<Inf
 
 /**
  * Start Run
+ *
+ * Start a run. Optional files and a note apply to this run only; the definition's own files come along too.
+ * Files are converted before the run exists, so an unreadable one is refused without leaving a run behind.
  */
-export const startRun = <ThrowOnError extends boolean = false>(options: Options<StartRunData, ThrowOnError>): RequestResult<StartRunResponses, StartRunErrors, ThrowOnError> => (options.client ?? client).post<StartRunResponses, StartRunErrors, ThrowOnError>({ url: '/api/definitions/{definition_id}/runs', ...options });
+export const startRun = <ThrowOnError extends boolean = false>(options: Options<StartRunData, ThrowOnError>): RequestResult<StartRunResponses, StartRunErrors, ThrowOnError> => (options.client ?? client).post<StartRunResponses, StartRunErrors, ThrowOnError>({
+    ...formDataBodySerializer,
+    url: '/api/definitions/{definition_id}/runs',
+    ...options,
+    headers: {
+        'Content-Type': null,
+        ...options.headers
+    }
+});
 
 /**
  * List Runs
