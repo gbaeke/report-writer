@@ -86,6 +86,11 @@ class Progress:
         with self.session_factory() as s:
             return set(s.scalars(select(RunChart.name).where(RunChart.run_id == run_id)))
 
+    def is_stopped(self, run_id: str) -> bool:
+        """Cancelled, being cancelled, or failed (e.g. by the watchdog): no more steps should run for it."""
+        with self.session_factory() as s:
+            return s.scalar(select(Run.status).where(Run.id == run_id)) in ("cancelling", "cancelled", "failed")
+
     def take_crash_request(self, run_id: str) -> bool:
         """Demo mode: True once if someone asked for this run's worker to die (the flag is cleared atomically)."""
         stmt = update(Run).where(Run.id == run_id, Run.crash_requested).values(crash_requested=False)

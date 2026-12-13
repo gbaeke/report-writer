@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # Keep the total below what the model quota carries. A run waiting for an answer takes no slot.
     max_active_runs: int = 6
     max_active_runs_per_user: int = 2
+    # watchdog: a round still working after this many minutes is stopped and marked failed. Time spent waiting for
+    # the user's answer doesn't count (an answer starts the clock again). 0 switches the watchdog off.
+    max_run_minutes: int = 10
 
     worker_name: str = ""  # shown in the run timeline; empty = <hostname>:<pid>
     demo_mode: bool = False  # shows the "kill worker" button: a worker exits in the middle of a run

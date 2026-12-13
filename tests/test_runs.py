@@ -399,3 +399,25 @@ def test_review_round_trip(client, runner, run, session_factory):
 
     assert client.delete(path).status_code == 204
     assert runner.purged == [rid, f"{rid}-r2"]  # every round's instance is purged
+
+
+def test_the_watchdog_stops_a_round_that_works_too_long(client, runner, session_factory):
+    definition = client.post("/api/definitions", json=DEFINITION).json()
+    slow, waiting, answered = (client.post(f"/api/definitions/{definition['id']}/runs").json()["id"] for _ in range(3))
+    with session_factory.begin() as s:
+        for rid in (slow, waiting, answered):
+            s.get_one(Run, rid).submitted_at = datetime.now(UTC) - timedelta(minutes=11)
+        s.get_one(Run, waiting).status = "waiting"  # waiting for the user doesn't count
+        s.add(RunEvent(run_id=answered, kind="answer", message="Flanders", worker="api"))  # an answer restarts it
+    runner.states[waiting] = RunState("running", question_id="q1", question="Which region?")
+    limits = Limits(total=6, per_user=6, max_minutes=10)
+
+    runs.reconcile(session_factory, runner, limits)
+    detail = client.get(f"/api/runs/{slow}").json()
+    assert detail["status"] == "failed" and "watchdog" in detail["error"]
+    assert runner.cancelled == [slow]  # its instance is terminated
+    assert client.get(f"/api/runs/{waiting}").json()["status"] == "waiting"
+    assert client.get(f"/api/runs/{answered}").json()["status"] != "failed"
+
+    runs.reconcile(session_factory, runner, Limits(total=6, per_user=6, max_minutes=0))  # 0: off
+    assert runner.cancelled == [slow]

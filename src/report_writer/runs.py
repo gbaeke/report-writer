@@ -96,6 +96,7 @@ def add_event(session: Session, run: Run, kind: str, message: str) -> None:
 class Limits:
     total: int
     per_user: int
+    max_minutes: int = 0  # watchdog: the longest a round may work; 0 = no limit
 
 
 def start_run(
@@ -271,10 +272,54 @@ def reconcile(factory: sessionmaker[Session], runner: Runner, limits: Limits) ->
         try:
             with factory() as session:
                 run = session.get(Run, run_id)
-                if run:
+                if run and not watchdog(session, runner, run, limits.max_minutes):
                     refresh(session, runner, run)
         except Exception:
             log.exception("Could not reconcile run %s", run_id)
+
+
+def working_since(session: Session, run: Run) -> datetime | None:
+    """When the current round's clock started: its submission, or the last answer to a question, whichever is later.
+    None while it isn't working (still in the app's queue, waiting for an answer, or finished)."""
+    if run.status not in ("queued", "running", "cancelling") or run.submitted_at is None:
+        return None
+    answered = session.scalar(
+        select(func.max(RunEvent.at)).where(
+            RunEvent.run_id == run.id,
+            RunEvent.kind == "answer",
+            RunEvent.worker == "api",  # the user's answers; the agent's replies to comments come from a worker
+            RunEvent.at >= run.submitted_at,
+        )
+    )
+    return max(run.submitted_at, answered) if answered else run.submitted_at
+
+
+def watchdog(session: Session, runner: Runner, run: Run, max_minutes: int) -> bool:
+    """Stop a round that has been working longer than max_minutes: terminate its instance and mark the run failed
+    with the reason. True if it stopped the run. A step still running in a worker isn't interrupted by this."""
+    if max_minutes <= 0:
+        return False
+    since = working_since(session, run)
+    if since is None or datetime.now(UTC) - since < timedelta(minutes=max_minutes):
+        return False
+    lock_run(session, run)
+    since = working_since(session, run)  # again under the lock: an answer or a finish may have come in meanwhile
+    if since is None or datetime.now(UTC) - since < timedelta(minutes=max_minutes):
+        return False
+    try:
+        runner.cancel(instance(run))
+    except Exception:  # already gone, or stuck beyond terminating: the run is failed either way
+        log.warning("Watchdog could not terminate %s", instance(run), exc_info=True)
+    reason = (
+        f"Stopped by the watchdog: this round was still working after {max_minutes} "
+        f"minute{'s' if max_minutes != 1 else ''} "
+        "(MAX_RUN_MINUTES). "
+        "A step may be stuck, or the agent may be looping."
+    )
+    finish(session, run, "failed", reason)
+    session.commit()
+    log.warning("Watchdog stopped run %s after %s min", run.id, max_minutes)
+    return True
 
 
 async def follow_runs(factory: sessionmaker[Session], runner: Runner, limits: Limits, stop: asyncio.Event) -> None:

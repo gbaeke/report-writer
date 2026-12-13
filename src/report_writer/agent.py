@@ -145,7 +145,7 @@ class RunMiddleware(AgentMiddleware):
     # --- model calls
     def _before_model(self, request: ModelRequest) -> tuple[str, ModelRequest]:
         run_id = run_id_of(get_config())
-        self._maybe_crash(run_id)
+        self._check(run_id)
         tools = [t for t in request.tools if _tool_name(t) in self.allowed]
         return run_id, request.override(tools=tools)
 
@@ -175,7 +175,7 @@ class RunMiddleware(AgentMiddleware):
     ) -> ToolMessage | Command[Any]:
         call = request.tool_call
         run_id = run_id_of(request.runtime.config)
-        self._maybe_crash(run_id)
+        self._check(run_id)
         if call["name"] not in self.allowed:
             return ToolMessage(f"Tool {call['name']} is not available.", tool_call_id=call["id"] or "", status="error")
         try:
@@ -194,10 +194,20 @@ class RunMiddleware(AgentMiddleware):
             self.progress.event(run_id, "plan", f"Plan updated: {done} of {len(todos)} done", {"todos": todos})
         return result
 
-    def _maybe_crash(self, run_id: str) -> None:
+    def _check(self, run_id: str) -> None:
+        """Before every model and tool call: is the run stopped, and (demo) should this worker die now?"""
+        if run_id and self.progress.is_stopped(run_id):
+            # the round was cancelled or stopped by the watchdog, but its instance only learns that when a worker
+            # handles the terminate: until then a cut-off step can be handed out again. Don't spend a model call
+            # or write to a stopped run for it.
+            raise RunStopped(f"Run {run_id} was stopped; skipping this step")
         if run_id and self.progress.take_crash_request(run_id):
             self.progress.event(run_id, "warning", f"Demo: worker {self.progress.worker} was killed in mid-run")
             os._exit(137)  # a hard crash, like a node or container dying: no cleanup, no goodbye to the scheduler
+
+
+class RunStopped(RuntimeError):
+    """A step of a run that was already stopped (cancelled, or failed by the watchdog)."""
 
 
 def _tool_name(t: Any) -> str:

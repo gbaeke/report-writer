@@ -39,7 +39,15 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
   logs a warning and removes the run anyway.
 - **Section revised after the report was assembled**: the report is reassembled, so the download has the latest text.
 - **Agent finishes without assembling the report**: the run completes with a warning in the timeline.
-- **No progress for 10 minutes** (`STALL_AFTER_SECONDS`): the run page shows a warning. It does not act on it.
+- **No progress for 10 minutes** (`STALL_AFTER_SECONDS`): the run page shows a warning.
+- **Watchdog** (`MAX_RUN_MINUTES`, default 10, 0 = off): the background check stops a round that is still working
+  after that long. It terminates the round's instance and marks the run failed, with the reason. Time waiting for
+  the user's answer doesn't count (an answer starts the clock again); a run still in the app's queue isn't working.
+  Tested for real with `MAX_RUN_MINUTES=1` and both workers stopped mid-run: stopped after 63 s, and the instance
+  terminated once a worker was back.
+- **No steps for a stopped run.** Before every model and tool call the agent checks whether its run was cancelled
+  or failed. A terminate only takes effect when a worker handles it, so until then a cut-off step can be handed out
+  again: it is now refused without calling the model or writing to the run (seen in the test above).
 - **Many runs at once (admission)**: runs beyond `MAX_ACTIVE_RUNS` (6) in total or `MAX_ACTIVE_RUNS_PER_USER` (2)
   per user wait in the app's own queue, unsent to the scheduler, and start by themselves when a slot frees up. See
   "Capacity" below.
@@ -60,12 +68,14 @@ Not tested; from how the app is built and what the spike showed.
    triggers: the scheduler hands the step to the next worker, that one crashes too, and so on. Both workers keep
    restarting and all other runs stall. Nothing limits how many times one step is retried.
 2. **A tool that hangs.** Model calls have a 120 s timeout (`MODEL_TIMEOUT_SECONDS`); tools have none. A real
-   `research` call that never answers keeps the run running forever. The stall warning appears, nothing acts on it.
+   `research` call that never answers would hang forever; the watchdog now stops the round after `MAX_RUN_MINUTES`.
+   Still open: tool timeouts, so the step itself gives up and the run can carry on.
 3. **An instance stuck in the scheduler** (the 4 MB message case from the spike, or anything else that blocks it).
-   The scheduler says "running", so the app does too. There is no limit on a run's total time.
+   The scheduler says "running", so the app does too. Handled by the watchdog (the run fails after
+   `MAX_RUN_MINUTES`); the stuck instance itself may stay in the scheduler.
 4. **A question nobody answers.** The run waits indefinitely: no deadline, reminder or default answer.
 5. **The agent loops without finishing.** It keeps revising or planning and never calls `save_report`. There is no
-   limit on steps or tokens per run, so it keeps running and costing money.
+   limit on steps or tokens per run. The watchdog caps the time per round; a step or token budget is still open.
 
 ### Runs that fail when they could recover
 
@@ -82,7 +92,7 @@ Not tested; from how the app is built and what the spike showed.
    renamed tool, a changed state shape or a new prompt can break or confuse a half-finished run.
 9. **Tool side effects happen twice.** After a crash the interrupted tool call runs again. Harmless today; a future
    tool that sends a mail or a Teams message would send it twice.
-10. **Cancel doesn't stop the step in progress.** Terminating the instance doesn't interrupt a model or tool call
+10. **Cancel doesn't stop the step in progress** (later steps are refused now, see "No steps for a stopped run"). Terminating the instance doesn't interrupt a model or tool call
     already running in a worker. It can still record events after "Cancelled"; if the run is deleted in between,
     it can leave checkpoint rows behind.
 11. **"Completed" without a full report.** If the agent stops early or skips a section, the run counts as completed
@@ -152,7 +162,7 @@ incident report takes about a minute.
 |---|---|---|---|
 | 1 | One test that makes the model fail once, to see what the integration does with a failed step. | 6 | Decides whether fix 2 is needed in our code or is configuration. |
 | 2 | Retry transient errors on the step level too (PostgreSQL, tools); fail the run with a clear error after that. | 6 | Model calls: **done** (`MODEL_MAX_RETRIES`). |
-| 3 | Watchdog in the background check: end runs past a time budget, and mark stalled runs failed instead of only warning. | 2, 3 | Terminate the instance, record why in the timeline. |
+| 3 | Watchdog in the background check: end runs past a time budget, and mark stalled runs failed instead of only warning. | 2, 3 | **Done** (`MAX_RUN_MINUTES`). |
 | 4 | Step and token budget per run (LangGraph recursion limit, token count from the model's usage data). | 5 | Budget per definition, with a default. |
 | 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | Keeps one bad run from taking down both workers. |
 | 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. |

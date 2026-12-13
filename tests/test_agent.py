@@ -7,7 +7,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from sqlalchemy import select
 
-from report_writer.agent import build_agent
+from report_writer.agent import RunStopped, build_agent
 from report_writer.models import Run, RunEvent, RunSection
 from report_writer.progress import Progress
 
@@ -134,3 +134,17 @@ def test_charts_and_tables_follow_the_definition_and_errors_go_back_to_the_model
     )
     assert all(r.startswith(("Not saved", "Charts are switched off")) or "categories" in r for r in results)
     assert progress.chart_names("run-d") == set()
+
+
+def test_a_stopped_run_takes_no_more_steps(session_factory, progress):
+    """After the watchdog or a cancel, a step handed out again before the terminate lands neither calls the model
+    nor writes to the run."""
+    make_run(session_factory, "run-e")
+    with session_factory.begin() as s:
+        s.get_one(Run, "run-e").status = "failed"
+    model = scripted([call("save_section", "c1", index=1, title="Late", markdown="Should not be saved.")])
+    agent = build_agent(model, progress, checkpointer=InMemorySaver())
+    with pytest.raises(RunStopped):
+        agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-e"}})
+    assert model.offered_tools == []  # the model was never called
+    assert events(session_factory, "run-e") == []

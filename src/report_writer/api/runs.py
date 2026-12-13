@@ -164,7 +164,11 @@ def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
 
 
 def limits(settings: Settings) -> runs.Limits:
-    return runs.Limits(total=settings.max_active_runs, per_user=settings.max_active_runs_per_user)
+    return runs.Limits(
+        total=settings.max_active_runs,
+        per_user=settings.max_active_runs_per_user,
+        max_minutes=settings.max_run_minutes,
+    )
 
 
 def summary(run: Run, positions: dict[str, int]) -> RunSummary:
