@@ -85,7 +85,8 @@ browser ──► API (FastAPI + React)  ── start / status / answer / cancel
 - The worker saves the report title and summary separately so a later section revision updates the download too.
 
 Why it is built this way (and what failed with the alternatives) is measured in the spike:
-`~/Projects/durable-report-writer/FINDINGS.md`.
+`~/Projects/durable-report-writer/FINDINGS.md`. Which failures are handled, which are still open, and the fixes in
+order: [docs/reliability.md](docs/reliability.md).
 
 ## Develop
 
