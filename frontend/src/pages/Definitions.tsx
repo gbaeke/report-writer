@@ -59,6 +59,9 @@ export function Definitions() {
                 {d.audience || 'General readers'} · about {d.length_words} words ·{' '}
                 {d.sections?.length ? `${d.sections.length} fixed sections` : 'outline by the agent'} ·{' '}
                 {d.allow_questions ? 'may ask you a question' : 'no questions'}
+                {d.allow_tables || d.allow_charts
+                  ? ` · ${[d.allow_tables && 'tables', d.allow_charts && 'charts'].filter(Boolean).join(' and ')}`
+                  : ''}
                 {d.files.length > 0 && ` · ${d.files.length} source document${d.files.length === 1 ? '' : 's'}`}
               </p>
             </div>

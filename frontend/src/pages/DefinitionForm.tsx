@@ -25,6 +25,8 @@ const EMPTY: DefinitionIn = {
   sections: [],
   guidance: '',
   allow_questions: true,
+  allow_tables: true,
+  allow_charts: true,
 }
 
 /** New definition (/definitions/new) or edit one (/definitions/:id). */
@@ -122,6 +124,22 @@ function Form({ initial }: { initial?: DefinitionOut }) {
             onChange={(e) => set('allow_questions', e.target.checked)}
           />
           The agent may ask me a question while it writes
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={d.allow_tables ?? true}
+            onChange={(e) => set('allow_tables', e.target.checked)}
+          />
+          Tables, where the agent finds them useful
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={d.allow_charts ?? true}
+            onChange={(e) => set('allow_charts', e.target.checked)}
+          />
+          Charts, where the agent finds them useful
         </label>
       </div>
       <button className="btn-primary" disabled={create.isPending || update.isPending}>

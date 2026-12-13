@@ -15,8 +15,8 @@ import {
   Trash2,
   TriangleAlert,
 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import Markdown from 'react-markdown'
+import { createContext, useContext, useState, type FormEvent } from 'react'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import { Link, useNavigate, useParams } from 'react-router'
 import remarkGfm from 'remark-gfm'
 import { toast } from 'sonner'
@@ -383,7 +383,7 @@ function Report({ run }: { run: RunDetail }) {
           </button>
         </div>
         <article className="markdown">
-          <Markdown remarkPlugins={[remarkGfm]}>{run.report}</Markdown>
+          <ReportMarkdown runId={run.id}>{run.report}</ReportMarkdown>
         </article>
       </section>
     )
@@ -397,10 +397,67 @@ function Report({ run }: { run: RunDetail }) {
           <h2>
             {s.index}. {s.title}
           </h2>
-          <Markdown remarkPlugins={[remarkGfm]}>{s.markdown}</Markdown>
+          <ReportMarkdown runId={run.id}>{s.markdown}</ReportMarkdown>
           <p className="text-xs text-fg-muted">Saved by {s.worker}</p>
         </article>
       ))}
     </section>
+  )
+}
+
+const RunIdContext = createContext('')
+
+/** The agent's Markdown: GitHub tables, and ![caption](chart:name) as the chart the server renders (the same SVG as
+ * in the PDF). Charts sit on their own white surface, also in dark mode. */
+function ReportMarkdown({ runId, children }: { runId: string; children: string }) {
+  return (
+    <RunIdContext.Provider value={runId}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        urlTransform={(url) => (url.startsWith('chart:') ? url : defaultUrlTransform(url))}
+        components={MARKDOWN_COMPONENTS}
+      >
+        {children}
+      </Markdown>
+    </RunIdContext.Provider>
+  )
+}
+
+function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const runId = useContext(RunIdContext)
+  if (typeof src !== 'string' || !src.startsWith('chart:'))
+    return <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} />
+  return <Chart runId={runId} name={src.slice('chart:'.length)} caption={alt ?? ''} />
+}
+
+const MARKDOWN_COMPONENTS = { img: MarkdownImage }
+
+/** A chart inlined (not an <img>), so its per-mark tooltips work. The SVG comes from our own renderer, which escapes
+ * every text it puts in. */
+function Chart({ runId, name, caption }: { runId: string; name: string; caption: string }) {
+  const svg = useQuery({
+    queryKey: ['chart', runId, name],
+    queryFn: async () => {
+      const res = await fetch(`/api/runs/${runId}/charts/${encodeURIComponent(name)}.svg`)
+      if (!res.ok) throw new Error(`Chart ${name} is missing`)
+      return res.text()
+    },
+  })
+  return (
+    <span className="my-4 block">
+      {svg.data ? (
+        <span
+          role="img"
+          aria-label={caption || name}
+          className="block rounded-md border border-border bg-white p-3 [&_svg]:h-auto [&_svg]:w-full"
+          dangerouslySetInnerHTML={{ __html: svg.data }}
+        />
+      ) : (
+        <span className="block text-xs text-fg-muted">
+          {svg.isError ? `[chart missing: ${caption || name}]` : 'Loading chart…'}
+        </span>
+      )}
+      {caption && <span className="mt-1 block text-xs text-fg-muted">{caption}</span>}
+    </span>
   )
 }

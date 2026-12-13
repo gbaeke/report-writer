@@ -341,3 +341,18 @@ def test_files_and_a_note_for_one_run_only(client, runner):
     bad = client.post(f"/api/definitions/{definition['id']}/runs", files=[("files", ("x.exe", b"MZ", "application/x"))])
     assert bad.status_code == 422
     assert len(client.get("/api/runs").json()) == 2  # a refused file leaves no run behind
+
+
+def test_charts_render_as_svg_and_in_the_pdf(client, run, session_factory):
+    rid = run["id"]
+    progress = Progress(session_factory)
+    spec = {"type": "hbar", "categories": ["Ghent", "Bruges"], "series": [{"name": "Live", "values": [6, 0]}]}
+    progress.save_chart(rid, "sites", spec)
+    progress.save_section(rid, 1, "Rollout", "Two sites lag.\n\n![Live chargers per site](chart:sites)")
+    progress.save_report(rid, "Rollout", "- Ghent is delayed")
+
+    svg = client.get(f"/api/runs/{rid}/charts/sites.svg")
+    assert svg.headers["content-type"].startswith("image/svg+xml") and "<title>Ghent: 6</title>" in svg.text
+    assert client.get(f"/api/runs/{rid}/charts/nope.svg").status_code == 404
+    pdf = client.get(f"/api/runs/{rid}/report.pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")

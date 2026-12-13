@@ -47,6 +47,8 @@ class ReportDefinition(Base):
     sections: Mapped[list[str]] = mapped_column(JSON, default=list)  # empty: the agent decides the outline
     guidance: Mapped[str] = mapped_column(Text, default="")
     allow_questions: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_tables: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    allow_charts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     owner: Mapped[str] = mapped_column(String(200), default="demo")  # who created it (Entra object id, or "demo")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -129,6 +131,20 @@ class RunSection(Base):
     title: Mapped[str] = mapped_column(String(300))
     markdown: Mapped[str] = mapped_column(Text)
     worker: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class RunChart(Base):
+    """A chart the agent saved (charts.ChartSpec as JSON). Sections place it with ![caption](chart:name); the page and
+    the PDF render it from this spec. Saving the same name again replaces it, so a repeated tool call is harmless."""
+
+    __tablename__ = "run_charts"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    spec: Mapped[dict[str, Any]] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

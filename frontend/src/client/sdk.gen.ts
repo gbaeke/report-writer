@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AnswerRunData, AnswerRunErrors, AnswerRunResponses, CancelRunData, CancelRunErrors, CancelRunResponses, CreateDefinitionData, CreateDefinitionErrors, CreateDefinitionResponses, DeleteDefinitionData, DeleteDefinitionErrors, DeleteDefinitionResponses, DeleteFileData, DeleteFileErrors, DeleteFileResponses, DeleteRunData, DeleteRunErrors, DeleteRunResponses, GetDefinitionData, GetDefinitionErrors, GetDefinitionResponses, GetRunData, GetRunErrors, GetRunResponses, HealthData, HealthResponses, InfoData, InfoResponses, KillWorkerData, KillWorkerErrors, KillWorkerResponses, ListDefinitionsData, ListDefinitionsResponses, ListRunFilesData, ListRunFilesErrors, ListRunFilesResponses, ListRunsData, ListRunsResponses, MeData, MeResponses, ReadRunFileData, ReadRunFileErrors, ReadRunFileResponses, ReportPdfData, ReportPdfErrors, ReportPdfResponses, StartRunData, StartRunErrors, StartRunResponses, UpdateDefinitionData, UpdateDefinitionErrors, UpdateDefinitionResponses, UploadFileData, UploadFileErrors, UploadFileResponses } from './types.gen';
+import type { AnswerRunData, AnswerRunErrors, AnswerRunResponses, CancelRunData, CancelRunErrors, CancelRunResponses, ChartSvgData, ChartSvgErrors, ChartSvgResponses, CreateDefinitionData, CreateDefinitionErrors, CreateDefinitionResponses, DeleteDefinitionData, DeleteDefinitionErrors, DeleteDefinitionResponses, DeleteFileData, DeleteFileErrors, DeleteFileResponses, DeleteRunData, DeleteRunErrors, DeleteRunResponses, GetDefinitionData, GetDefinitionErrors, GetDefinitionResponses, GetRunData, GetRunErrors, GetRunResponses, HealthData, HealthResponses, InfoData, InfoResponses, KillWorkerData, KillWorkerErrors, KillWorkerResponses, ListDefinitionsData, ListDefinitionsResponses, ListRunFilesData, ListRunFilesErrors, ListRunFilesResponses, ListRunsData, ListRunsResponses, MeData, MeResponses, ReadRunFileData, ReadRunFileErrors, ReadRunFileResponses, ReportPdfData, ReportPdfErrors, ReportPdfResponses, StartRunData, StartRunErrors, StartRunResponses, UpdateDefinitionData, UpdateDefinitionErrors, UpdateDefinitionResponses, UploadFileData, UploadFileErrors, UploadFileResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -171,3 +171,10 @@ export const readRunFile = <ThrowOnError extends boolean = false>(options: Optio
  * The report rendered as PDF, on request, from the latest text.
  */
 export const reportPdf = <ThrowOnError extends boolean = false>(options: Options<ReportPdfData, ThrowOnError>): RequestResult<ReportPdfResponses, ReportPdfErrors, ThrowOnError> => (options.client ?? client).get<ReportPdfResponses, ReportPdfErrors, ThrowOnError>({ url: '/api/runs/{run_id}/report.pdf', ...options });
+
+/**
+ * Chart Svg
+ *
+ * A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name).
+ */
+export const chartSvg = <ThrowOnError extends boolean = false>(options: Options<ChartSvgData, ThrowOnError>): RequestResult<ChartSvgResponses, ChartSvgErrors, ThrowOnError> => (options.client ?? client).get<ChartSvgResponses, ChartSvgErrors, ThrowOnError>({ url: '/api/runs/{run_id}/charts/{name}.svg', ...options });

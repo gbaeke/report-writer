@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Run, RunEvent, RunSection
+from .models import Run, RunChart, RunEvent, RunSection
 
 
 def default_worker_name() -> str:
@@ -57,10 +57,24 @@ class Progress:
             run.report_header = f"# {title}\n\n## Executive summary\n\n{summary.strip()}"
             return self._assemble(s, run)
 
-    def allows_questions(self, run_id: str) -> bool:
+    def allows(self, run_id: str, option: str) -> bool:
+        """An allow_* option of the run's definition snapshot (allow_questions, allow_tables, allow_charts).
+        Runs from before an option existed get its default: tables and charts on, questions off."""
         with self.session_factory() as s:
-            definition = s.scalar(select(Run.definition).where(Run.id == run_id))
-            return bool(definition and definition.get("allow_questions"))
+            definition = s.scalar(select(Run.definition).where(Run.id == run_id)) or {}
+            return bool(definition.get(option, option != "allow_questions"))
+
+    def allows_questions(self, run_id: str) -> bool:
+        return self.allows(run_id, "allow_questions")
+
+    def save_chart(self, run_id: str, name: str, spec: dict[str, Any]) -> None:
+        stmt = insert(RunChart).values(run_id=run_id, name=name, spec=spec)
+        with self.session_factory.begin() as s:
+            s.execute(stmt.on_conflict_do_update(index_elements=["run_id", "name"], set_={"spec": spec}))
+
+    def chart_names(self, run_id: str) -> set[str]:
+        with self.session_factory() as s:
+            return set(s.scalars(select(RunChart.name).where(RunChart.run_id == run_id)))
 
     def take_crash_request(self, run_id: str) -> bool:
         """Demo mode: True once if someone asked for this run's worker to die (the flag is cleared atomically)."""

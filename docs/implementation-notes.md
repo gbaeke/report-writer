@@ -56,6 +56,14 @@ How things actually work under the hood, where that isn't what you'd guess from 
 
 ## Output and sign-in
 
+- **The agent never draws a chart.** It fills a small spec (`save_chart`: form, categories, series, unit), validated
+  with Pydantic so a mistake goes back to it as a message, and places it in a section with `![caption](chart:name)`.
+  The server renders every chart to SVG with one renderer, so the page and the PDF look the same. The page inlines
+  the SVG (an `<img>` would lose the per-mark tooltips).
+- **Switched-off tables and charts are enforced by `save_section`**, not only asked for in the prompt: a section
+  with a table or a chart reference is refused with the reason, and the agent rewrites it.
+- **Whether a report gets visuals is decided in the plan.** Allowing charts in the brief wasn't enough: the model
+  only used them once the prompt asked it to name, per section todo, which ones get a table or chart.
 - **The PDF is never stored.** It's rendered on request from the report's Markdown (markdown-it, then WeasyPrint),
   so it always matches the latest text.
 - **No tokens are kept.** Sign-in reads the ID token once, puts user id, name and role in an encrypted cookie and

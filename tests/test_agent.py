@@ -16,9 +16,10 @@ from .fakes import call, scripted
 TODOS = [{"content": "Section 1: Market size", "status": "in_progress"}, {"content": "Summary", "status": "pending"}]
 
 
-def make_run(session_factory, run_id: str, allow_questions: bool = True) -> None:
+def make_run(session_factory, run_id: str, allow_questions: bool = True, **options: bool) -> None:
     with session_factory() as s:
-        s.add(Run(id=run_id, definition={"allow_questions": allow_questions}, title="t", status="running"))
+        definition = {"allow_questions": allow_questions, **options}
+        s.add(Run(id=run_id, definition=definition, title="t", status="running"))
         s.commit()
 
 
@@ -76,7 +77,14 @@ def test_offers_only_its_own_tools(session_factory, progress):
     agent = build_agent(model, progress, checkpointer=InMemorySaver())
     result = agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-b"}})
 
-    assert set(model.offered_tools[0]) == {"write_todos", "research", "save_section", "save_report", "ask_user"}
+    assert set(model.offered_tools[0]) == {
+        "write_todos",
+        "research",
+        "save_section",
+        "save_chart",
+        "save_report",
+        "ask_user",
+    }
     assert tool_results(result) == ["Tool ls is not available."]
 
 
@@ -88,3 +96,40 @@ def test_questions_switched_off_means_no_interrupt(session_factory, progress):
 
     assert "__interrupt__" not in result
     assert "Questions are switched off" in tool_results(result)[0]
+
+
+def chart_call(call_id: str, chart: dict) -> AIMessage:
+    args = {"name": "revenue", "chart": chart}  # call()'s own first parameter is called name
+    return AIMessage(content="", tool_calls=[{"name": "save_chart", "args": args, "id": call_id, "type": "tool_call"}])
+
+
+CHART = {"type": "bar", "categories": ["Q2", "Q3"], "series": [{"name": "Revenue", "values": [4120, 4870]}]}
+
+
+def test_charts_and_tables_follow_the_definition_and_errors_go_back_to_the_model(session_factory, progress):
+    make_run(session_factory, "run-c")
+    make_run(session_factory, "run-d", allow_tables=False, allow_charts=False)
+    table = "| Quarter | Revenue |\n|---|---|\n| Q3 | 4,870 |"
+    placed = "Revenue grew.\n\n![Revenue by quarter](chart:revenue)"
+    turns = [
+        call("save_section", "c1", index=1, title="Results", markdown=placed),  # chart not saved yet
+        chart_call("c2", {**CHART, "categories": ["Q3"]}),  # invalid: 1 category
+        chart_call("c3", CHART),
+        call("save_section", "c4", index=1, title="Results", markdown=f"{placed}\n\n{table}"),
+        AIMessage("Done."),
+    ]
+    agent = build_agent(scripted(turns), progress, checkpointer=InMemorySaver())
+    results = tool_results(
+        agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-c"}})
+    )
+    assert results[0].startswith("Not saved: no chart named revenue")
+    assert "2 to 24 categories" in results[1]
+    assert results[2].startswith("Chart revenue saved")
+    assert results[3] == "Section 1 saved."
+
+    agent = build_agent(scripted(turns), progress, checkpointer=InMemorySaver())
+    results = tool_results(
+        agent.invoke({"messages": [{"role": "user", "content": "x"}]}, {"configurable": {"thread_id": "run-d"}})
+    )
+    assert all(r.startswith(("Not saved", "Charts are switched off")) or "categories" in r for r in results)
+    assert progress.chart_names("run-d") == set()

@@ -4,10 +4,14 @@ Both are plain code, not the agent: converting is the same work for every run, a
 the agent saved, built on request, so it always matches the latest text.
 """
 
+import base64
 import io
+from html import escape
 from pathlib import PurePath
+from typing import cast
 
 from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
 from markitdown import MarkItDown, StreamInfo
 from weasyprint import HTML
 
@@ -54,10 +58,33 @@ table { border-collapse: collapse; width: 100%; margin: 8pt 0; font-size: 9.5pt;
 th, td { border: 1px solid #ccc; padding: 4pt 6pt; text-align: left; vertical-align: top; }
 th { background: #f3f3f3; }
 code { font-size: 9pt; }
+figure { margin: 10pt 0 12pt; break-inside: avoid; }
+figure img { width: 100%; height: auto; }
+figcaption { font-size: 9pt; color: #666; margin-top: 4pt; }
 """
 
 
-def report_pdf(markdown: str) -> bytes:
-    html = MarkdownIt("commonmark", {"html": False}).enable("table").render(markdown)
+def report_pdf(markdown: str, charts: dict[str, str] | None = None) -> bytes:
+    """`charts`: name -> SVG, for the ![caption](chart:name) references in the report."""
+    md = MarkdownIt("commonmark", {"html": False}).enable("table")
+    md.validateLink = lambda url: url.startswith("chart:") or bool(url)  # pyright: ignore[reportAttributeAccessIssue]
+    renderer = cast(RendererHTML, md.renderer)
+    default_image = renderer.rules["image"]
+
+    def image(tokens, idx, options, env):
+        token = tokens[idx]
+        src = str(token.attrGet("src") or "")
+        if not src.startswith("chart:"):
+            return default_image(tokens, idx, options, env)
+        svg = (charts or {}).get(src.removeprefix("chart:"))
+        caption = escape(token.content)
+        if svg is None:
+            return f"<em>[chart missing: {caption}]</em>"
+        data = base64.b64encode(svg.encode()).decode()
+        img = f'<img src="data:image/svg+xml;base64,{data}" alt="{caption}">'
+        return f"<figure>{img}<figcaption>{caption}</figcaption></figure>"
+
+    renderer.rules["image"] = image  # pyright: ignore[reportArgumentType]  (typed for bound methods; any callable works)
+    html = md.render(markdown)
     document = f"<!doctype html><html><head><meta charset='utf-8'><style>{PDF_CSS}</style></head><body>{html}</body>"
     return HTML(string=document).write_pdf() or b""

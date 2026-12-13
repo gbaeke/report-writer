@@ -11,6 +11,9 @@ with the agent's state in PostgreSQL.
    **Source documents**: attach PDF, Word, Excel, CSV, Markdown or text files to a definition. They are converted to
    Markdown on upload (markitdown); every run gets its own copy in its own folder, reads them with the agent's file
    tools, keeps notes in a scratch folder and cites its sources. Try the "Northwind Q3 business review" sample.
+   **Tables and charts**: per definition, allow or switch off Markdown tables and charts. When allowed, the agent
+   decides while planning which sections earn one. Charts are a small validated spec (column, horizontal bar, line,
+   optionally stacked) rendered to SVG on the server, the same on the page and in the PDF.
 2. **Start** a run. It belongs to the scheduler and the workers, not to your browser: close the tab and come back
    whenever you like.
 3. **Follow it**: status, the agent's plan, a timeline of every step (with the worker that did it), sections as they

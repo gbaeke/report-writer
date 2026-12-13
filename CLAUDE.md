@@ -43,6 +43,7 @@ uv add PKG / uv add --dev PKG     # never pip; never edit uv.lock by hand
   `progress.py`: what the agent writes into the app's tables (events, sections, report).
   `files.py`: each run's file space (`/sources/` read-only, `/notes/`) in LangGraph's PostgresStore, used by
   deepagents' file tools. `documents.py`: upload conversion to Markdown (markitdown) and the report as PDF (WeasyPrint).
+  `charts.py`: the chart spec the agent fills (`save_chart`) and its SVG renderer, used by the page and the PDF.
   `auth.py`: optional Entra ID sign-in (backend code flow + PKCE, encrypted session cookie, `UserDep`).
   Access rules: runs are per owner (`oid`), admins (app role `Reports.Admin`) see all; someone else's run is a 404.
 - `src/report_writer/models.py`: SQLAlchemy models. `db.py`: engine, session dependency, migrations. `migrations/`: Alembic.

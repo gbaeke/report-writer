@@ -3,8 +3,8 @@
 import { type DefaultError, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { answerRun, cancelRun, createDefinition, deleteDefinition, deleteFile, deleteRun, getDefinition, getRun, health, info, killWorker, listDefinitions, listRunFiles, listRuns, me, type Options, readRunFile, reportPdf, startRun, updateDefinition, uploadFile } from '../sdk.gen';
-import type { AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
+import { answerRun, cancelRun, chartSvg, createDefinition, deleteDefinition, deleteFile, deleteRun, getDefinition, getRun, health, info, killWorker, listDefinitions, listRunFiles, listRuns, me, type Options, readRunFile, reportPdf, startRun, updateDefinition, uploadFile } from '../sdk.gen';
+import type { AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, ChartSvgData, ChartSvgError, ChartSvgResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -404,4 +404,24 @@ export const reportPdfOptions = (options: Options<ReportPdfData>) => queryOption
         return data;
     },
     queryKey: reportPdfQueryKey(options)
+});
+
+export const chartSvgQueryKey = (options: Options<ChartSvgData>) => createQueryKey('chartSvg', options);
+
+/**
+ * Chart Svg
+ *
+ * A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name).
+ */
+export const chartSvgOptions = (options: Options<ChartSvgData>) => queryOptions<ChartSvgResponse, ChartSvgError, ChartSvgResponse, ReturnType<typeof chartSvgQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await chartSvg({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: chartSvgQueryKey(options)
 });

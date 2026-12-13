@@ -82,6 +82,14 @@ export type DefinitionIn = {
      * Allow Questions
      */
     allow_questions?: boolean;
+    /**
+     * Allow Tables
+     */
+    allow_tables?: boolean;
+    /**
+     * Allow Charts
+     */
+    allow_charts?: boolean;
 };
 
 /**
@@ -124,6 +132,14 @@ export type DefinitionOut = {
      * Allow Questions
      */
     allow_questions?: boolean;
+    /**
+     * Allow Tables
+     */
+    allow_tables?: boolean;
+    /**
+     * Allow Charts
+     */
+    allow_charts?: boolean;
     /**
      * Id
      */
@@ -1023,3 +1039,37 @@ export type ReportPdfResponses = {
 };
 
 export type ReportPdfResponse = ReportPdfResponses[keyof ReportPdfResponses];
+
+export type ChartSvgData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/charts/{name}.svg';
+};
+
+export type ChartSvgErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ChartSvgError = ChartSvgErrors[keyof ChartSvgErrors];
+
+export type ChartSvgResponses = {
+    /**
+     * The chart as SVG
+     */
+    200: Blob | File;
+};
+
+export type ChartSvgResponse = ChartSvgResponses[keyof ChartSvgResponses];

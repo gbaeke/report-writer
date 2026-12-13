@@ -12,12 +12,12 @@ from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFil
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .. import documents, runs
+from .. import charts, documents, runs
 from ..auth import User, UserDep
 from ..config import Settings
 from ..db import SessionDep
 from ..durable import Runner
-from ..models import ReportDefinition, Run, RunEvent, RunSection
+from ..models import ReportDefinition, Run, RunChart, RunEvent, RunSection
 from .definitions import DefinitionIn
 from .errors import ApiError, get_or_404
 
@@ -250,8 +250,28 @@ def report_pdf(run_id: str, session: SessionDep, user: UserDep) -> Response:
     if not run.report:
         raise ApiError("no_report", "This run has no report yet.", 409)
     name = re.sub(r"[^A-Za-z0-9 ._-]+", "", run.title).strip() or "report"
+    rendered = {c.name: charts.render(charts.ChartSpec.model_validate(c.spec)) for c in _charts(session, run.id)}
     return Response(
-        documents.report_pdf(run.report),
+        documents.report_pdf(run.report, rendered),
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'},
     )
+
+
+def _charts(session: SessionDep, run_id: str) -> list[RunChart]:
+    return list(session.scalars(select(RunChart).where(RunChart.run_id == run_id)))
+
+
+@router.get(
+    "/runs/{run_id}/charts/{name}.svg",
+    response_class=Response,
+    responses={200: {"content": {"image/svg+xml": {}}, "description": "The chart as SVG"}},
+)
+def chart_svg(run_id: str, name: str, session: SessionDep, user: UserDep) -> Response:
+    """A chart the agent saved, rendered like in the PDF. Sections place it with ![caption](chart:name)."""
+    run = _run(session, run_id, user)
+    chart = session.get(RunChart, (run.id, name))
+    if chart is None:
+        raise ApiError("not_found", f"No chart {name} in this run", 404)
+    svg = charts.render(charts.ChartSpec.model_validate(chart.spec))
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=5"})

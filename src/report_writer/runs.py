@@ -34,6 +34,8 @@ DEFINITION_FIELDS = (
     "sections",
     "guidance",
     "allow_questions",
+    "allow_tables",
+    "allow_charts",
 )
 
 
@@ -67,6 +69,17 @@ def brief(d: dict[str, Any]) -> str:
             + ". Base the report on them and cite them by their original name, without the .md, as"
             " (Customer survey.docx, section or page)."
         )
+    lines.append(
+        "Tables: allowed. Use a Markdown table where it makes figures easier to compare than prose."
+        if d.get("allow_tables", True)
+        else "Tables: not allowed. Write figures as prose."
+    )
+    lines.append(
+        "Charts: allowed. Where a comparison or a trend is clearer as a picture, save one with save_chart and place it"
+        " in a section with ![caption](chart:name). Only where it adds insight, and only with figures you have."
+        if d.get("allow_charts", True)
+        else "Charts: not allowed."
+    )
     lines.append(
         "Questions to the user: allowed, at most one."
         if d["allow_questions"]

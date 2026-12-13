@@ -10,6 +10,7 @@ over from scratch (see the durable-report-writer spike).
 
 import math
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -25,13 +26,15 @@ from langchain_core.messages import ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.config import get_config
 from langgraph.errors import GraphBubbleUp
+from langgraph.prebuilt.tool_node import ToolInvocationError
 from langgraph.types import Checkpointer, Command, interrupt
 
+from . import charts
 from .config import Settings
 from .progress import Progress
 
 # create_deep_agent always adds filesystem tools and `task` (a general-purpose sub-agent): the model never sees them
-ALLOWED_TOOLS = {"write_todos", "research", "save_section", "save_report", "ask_user"}
+ALLOWED_TOOLS = {"write_todos", "research", "save_section", "save_chart", "save_report", "ask_user"}
 # with a file space (files.RunFiles): deepagents' own file tools, on the run's folder tree in PostgreSQL
 FILE_TOOLS = {"ls", "read_file", "write_file", "edit_file", "glob", "grep"}
 
@@ -42,12 +45,17 @@ Work in this order:
    offset and limit). Read them first and write the facts you need, each with its source, to /notes/ (write_file).
    Base the report on them and cite them. /sources/ is read-only; /notes/ is yours.
 2. Make a plan with write_todos: one todo per section, then one for the executive summary. Keep it updated as you go.
+   If the definition allows tables or charts, decide here which sections get one and name it in that section's
+   todo (e.g. "Section 1: Financial results, with a chart of Q2 vs Q3 revenue and costs").
 3. If something essential is unclear, call ask_user once with one short, concrete question. If questions are
    switched off, or nothing essential is unclear, make a reasonable assumption and state it in the report.
 4. For each section, in order: gather what it needs (your notes, the sources, or research when the sources
    don't cover it), write it (Markdown, no heading, within the word budget), then
-   call save_section with its number, title and text. Text that is not saved with save_section is lost.
-   Never put section text in your replies.
+   call save_section with its number, title and text. Visuals are your call, within what the definition allows:
+   a table where readers look up or compare exact figures, a chart (save_chart first, then
+   ![caption](chart:name) in the text) where a comparison, ranking or trend is clearer as a picture. Most reports
+   with figures earn one or two charts; never chart for decoration or without real numbers.
+   Text that is not saved with save_section is lost. Never put section text in your replies.
 5. Call save_report with the report title and an executive summary of 3 to 5 Markdown bullets.
 6. Reply with one sentence. Do not use any other tools."""
 
@@ -124,9 +132,27 @@ def build_agent(
     def save_section(index: int, title: str, markdown: str, runtime: ToolRuntime) -> str:
         """Save one section (1-based index). Saving the same index again replaces it."""
         run_id = run_id_of(runtime.config)
+        if problem := _check_section(progress, run_id, markdown):
+            return f"Not saved: {problem}"
         progress.save_section(run_id, index, title, markdown)
         progress.event(run_id, "section", f"Section {index} saved: {title}", {"index": index})
         return f"Section {index} saved."
+
+    @tool
+    def save_chart(name: str, chart: charts.ChartSpec, runtime: ToolRuntime) -> str:
+        """Save a chart, to place in a section with ![caption](chart:name). Saving the same name replaces it.
+
+        name: lowercase letters, digits and hyphens, e.g. "revenue-by-quarter". Use only real figures from your
+        sources or notes. There are no pie charts: show parts of a whole as bars.
+        """
+        run_id = run_id_of(runtime.config)
+        if not progress.allows(run_id, "allow_charts"):
+            return "Charts are switched off for this report: describe the figures in prose or a table instead."
+        if not charts.NAME.match(name):
+            return "Not saved: the name takes lowercase letters, digits and hyphens, e.g. revenue-by-quarter."
+        progress.save_chart(run_id, name, chart.model_dump())
+        progress.event(run_id, "step", f"Chart saved: {name}")
+        return f"Chart {name} saved. Place it in a section with ![caption](chart:{name})."
 
     @tool
     def save_report(title: str, summary: str, runtime: ToolRuntime) -> str:
@@ -152,7 +178,7 @@ def build_agent(
     ]
     return create_deep_agent(
         model=model,
-        tools=[research, save_section, save_report, ask_user],
+        tools=[research, save_section, save_chart, save_report, ask_user],
         system_prompt=SYSTEM_PROMPT,
         # write_todos (the plan the UI shows) is not a deepagents default for every model: add it explicitly
         middleware=middleware,
@@ -208,6 +234,9 @@ class RunMiddleware(AgentMiddleware):
             result = handler(request)
         except GraphBubbleUp:  # an interrupt (ask_user) is not an error
             raise
+        except ToolInvocationError:  # arguments the tool's schema refused: the model gets the reason and retries
+            self.progress.event(run_id, "step", f"{call['name']}: arguments refused, the agent corrects them")
+            raise
         except Exception as e:
             self.progress.event(run_id, "error", f"{call['name']} failed: {e}")
             raise
@@ -227,26 +256,39 @@ def _tool_name(t: Any) -> str:
     return t.get("name", "") if isinstance(t, dict) else getattr(t, "name", "")
 
 
+TABLE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$", re.MULTILINE)  # a table's |---|---| row
+
+
+def _check_section(progress: Progress, run_id: str, markdown: str) -> str | None:
+    """Why a section can't be saved as it is (switched-off tables or charts, a chart that doesn't exist), or None."""
+    if TABLE.search(markdown) and not progress.allows(run_id, "allow_tables"):
+        return "tables are switched off for this report. Write the figures as prose."
+    placed = charts.references(markdown)
+    if placed and not progress.allows(run_id, "allow_charts"):
+        return "charts are switched off for this report. Remove the chart and describe the figures instead."
+    missing = sorted(set(placed) - progress.chart_names(run_id))
+    if missing:
+        return f"no chart named {', '.join(missing)}. Save it first with save_chart, or remove the reference."
+    return None
+
+
+# how each tool call reads in the timeline
+_DESCRIPTIONS: dict[str, Callable[[dict[str, Any]], str]] = {
+    "research": lambda a: f"Researching: {a.get('query', '')}",
+    "save_section": lambda a: f"Writing section {a.get('index')}: {a.get('title', '')}",
+    "save_chart": lambda a: f"Making a chart: {a.get('name', '')}",
+    "write_todos": lambda _: "Updating the plan",
+    "ask_user": lambda _: "Asking you a question",
+    "save_report": lambda _: "Assembling the report",
+    "read_file": lambda a: f"Reading {a.get('file_path', '')}",
+    "write_file": lambda a: f"Writing {a.get('file_path', '')}",
+    "edit_file": lambda a: f"Writing {a.get('file_path', '')}",
+    "ls": lambda a: f"Looking at {a.get('path') or '/'}",
+    "glob": lambda a: f"Looking at {a.get('pattern') or '/'}",
+    "grep": lambda a: f"Searching the files for {a.get('pattern', '')!r}",
+}
+
+
 def _describe(call: Any) -> str:
-    args = call.get("args") or {}
-    match call["name"]:
-        case "research":
-            return f"Researching: {args.get('query', '')}"
-        case "save_section":
-            return f"Writing section {args.get('index')}: {args.get('title', '')}"
-        case "write_todos":
-            return "Updating the plan"
-        case "ask_user":
-            return "Asking you a question"
-        case "save_report":
-            return "Assembling the report"
-        case "read_file":
-            return f"Reading {args.get('file_path', '')}"
-        case "write_file" | "edit_file":
-            return f"Writing {args.get('file_path', '')}"
-        case "ls" | "glob":
-            return f"Looking at {args.get('path') or args.get('pattern') or '/'}"
-        case "grep":
-            return f"Searching the files for {args.get('pattern', '')!r}"
-        case name:
-            return f"Calling {name}"
+    describe = _DESCRIPTIONS.get(call["name"])
+    return describe(call.get("args") or {}) if describe else f"Calling {call['name']}"

@@ -27,6 +27,8 @@ class DefinitionIn(BaseModel):
     sections: list[str] = Field(default_factory=list, max_length=12)  # empty: the agent decides the outline
     guidance: str = Field(default="", max_length=4000)
     allow_questions: bool = True
+    allow_tables: bool = True  # the agent may use Markdown tables, where it judges them useful
+    allow_charts: bool = True  # the agent may add charts (save_chart), where it judges them useful
 
 
 class SourceFileOut(BaseModel):
