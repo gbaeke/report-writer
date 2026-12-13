@@ -115,13 +115,30 @@ export function RunPage() {
         </Banner>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
-        <div className="space-y-4">
-          <Plan todos={r.plan} />
-          <Timeline events={r.events} />
+      {r.status === 'completed' ? (
+        // A finished report gets the full width; how it was made stays one click away.
+        <>
+          <Report run={r} />
+          <details className="group">
+            <summary className="cursor-pointer text-sm text-fg-muted select-none hover:text-fg">
+              <span className="group-open:hidden">Show</span>
+              <span className="hidden group-open:inline">Hide</span> plan and timeline ({r.events.length} events)
+            </summary>
+            <div className="mt-3 grid gap-4 lg:grid-cols-2">
+              <Plan todos={r.plan} />
+              <Timeline events={r.events} />
+            </div>
+          </details>
+        </>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
+          <div className="space-y-4">
+            <Plan todos={r.plan} />
+            <Timeline events={r.events} />
+          </div>
+          <Report run={r} />
         </div>
-        <Report run={r} />
-      </div>
+      )}
     </div>
   )
 }
