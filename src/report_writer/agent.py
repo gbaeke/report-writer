@@ -8,10 +8,13 @@ Why no sub-agents: a sub-agent behind deepagents' `task` tool runs inside one to
 over from scratch (see the durable-report-writer spike).
 """
 
+import math
 import os
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import httpx
 from deepagents import create_deep_agent
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, TodoListMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
@@ -42,9 +45,38 @@ Work in this order:
 5. Reply with one sentence. Do not use any other tools."""
 
 
-def make_model(settings: Settings) -> ChatOpenAI:
+class ThrottleReporter:
+    """Notes on the run when the model refuses a call with 429 (rate limited). The OpenAI client then retries with
+    backoff by itself; this only makes the wait visible: a "throttle" event, at most one per run every `every` s."""
+
+    def __init__(self, progress: Progress, every: float = 30) -> None:
+        self.progress, self.every = progress, every
+        self.last: dict[str, float] = {}
+
+    def __call__(self, response: httpx.Response) -> None:
+        if response.status_code != 429:
+            return
+        try:
+            run_id = run_id_of(get_config())  # the model call runs inside the graph, so its config is in context
+        except RuntimeError:
+            return
+        now = time.monotonic()
+        if not run_id or now - self.last.get(run_id, -math.inf) < self.every:
+            return
+        self.last[run_id] = now
+        self.progress.event(run_id, "throttle", "The model is busy (rate limited): waiting and retrying")
+
+    async def async_hook(self, response: httpx.Response) -> None:
+        self(response)
+
+
+def make_model(settings: Settings, throttle: ThrottleReporter | None = None) -> ChatOpenAI:
     """The model through an OpenAI-compatible endpoint, on the Responses API (reasoning models refuse function tools
     on /chat/completions). store=False: the conversation lives in our checkpoints, not at the provider."""
+    clients: dict[str, Any] = {}
+    if throttle:
+        clients["http_client"] = httpx.Client(event_hooks={"response": [throttle]})
+        clients["http_async_client"] = httpx.AsyncClient(event_hooks={"response": [throttle.async_hook]})
     return ChatOpenAI(
         model=settings.model_name,
         base_url=settings.model_base_url,
@@ -54,6 +86,7 @@ def make_model(settings: Settings) -> ChatOpenAI:
         use_responses_api=True,
         store=False,
         include=["reasoning.encrypted_content"],
+        **clients,
     )
 
 

@@ -43,8 +43,10 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
 - **Many runs at once (admission)**: runs beyond `MAX_ACTIVE_RUNS` (6) in total or `MAX_ACTIVE_RUNS_PER_USER` (2)
   per user wait in the app's own queue, unsent to the scheduler, and start by themselves when a slot frees up. See
   "Capacity" below.
-- **Short model outages**: a model call is retried up to `MODEL_MAX_RETRIES` (6) times on 429, 5xx, timeouts and
-  connection errors, with backoff (OpenAI client, honours `Retry-After`). Not tested against a real 429.
+- **Short model outages and rate limits**: a model call is retried up to `MODEL_MAX_RETRIES` (10) times on 429, 5xx,
+  timeouts and connection errors, with backoff (OpenAI client, honours `Retry-After`). Tested with 429s, see
+  "Test: rate limited by the gateway" below. While the model answers 429, the run page shows "The model is busy"
+  and the timeline notes it (at most once per 30 s per run).
 - **Tool re-runs after a crash are harmless today**: `save_section` overwrites the same row; `ask_user` asks the
   same question again (same interrupt).
 
@@ -69,7 +71,7 @@ Not tested; from how the app is built and what the spike showed.
 
 6. **Short outages.** Model calls are now retried (see above). What is still open: once the retries run out, or on
    a PostgreSQL blip during a step, the step fails, and probably the whole run with it. Not yet checked whether the
-   integration retries a failed step. A timeout that is retried can take up to 7 × `MODEL_TIMEOUT_SECONDS`.
+   integration retries a failed step. A timeout that is retried can take up to 11 × `MODEL_TIMEOUT_SECONDS`.
 7. **The scheduler loses its state.** The local emulator keeps everything in memory: restarting it makes in-flight
    runs "missing" and the app marks them failed, although their checkpoints are still in PostgreSQL. Resuming them
    under the same id may work (unverified). DTS on Azure doesn't lose state this way.
@@ -112,9 +114,28 @@ user can also take all the capacity.
    - If the API stops between marking a run and handing it over, the background check resubmits it after 30 s (the
      existing lost-start recovery).
    - Result for 20 starts by 10 people: 6 run at full speed, the rest follow as slots free up.
-2. **Retries of model calls** with backoff on 429, 5xx, timeouts and connection errors (`MODEL_MAX_RETRIES`, default 6).
+2. **Retries of model calls** with backoff on 429, 5xx, timeouts and connection errors (`MODEL_MAX_RETRIES`, default
+   10), and a "The model is busy" banner on the run while it is rate limited.
 3. **Checkpointer pool sized for the worker**: 20 connections, one per worker thread, so steps don't wait for a
    connection (it was 4).
+
+**Test: rate limited by the gateway** (2026-12-13). A throttling agentgateway (1.5.0) in front of the normal one,
+limited to 15 requests per minute (a bucket of 5, one more every 4 s); two runs need about 30. Unthrottled, an
+incident report takes about a minute.
+
+| Retries | 429s | Run 1 | Run 2 | Most retries for one call |
+|---|---|---|---|---|
+| 6 | 74 of about 110 calls | completed, 1 min 31 s | completed, 2 min 13 s | 6 (the last allowed) |
+| 10 | 73 of 110 calls | completed, 1 min 59 s | completed, 2 min 13 s | 8 (would have failed with 6) |
+
+- Runs slow down instead of failing, and the banner shows while it happens.
+- agentgateway 1.5.0: a `type: tokens` (TPM) limit did not limit anything in this setup; `type: requests` works. Its
+  429 has no `Retry-After`, so the client backs off by itself (0.5, 1, 2, 4, 8, 8… s; 10 retries cover about a
+  minute). Azure OpenAI does send `Retry-After`, and the client then waits as long as Azure says.
+- Seen along the way: while the workers could not reach the model at all, the runs sat at "Writing" with nothing
+  on the page, each call waiting out its 120 s timeout and then being retried. Up to 11 × `MODEL_TIMEOUT_SECONDS`
+  before the step fails; the stall warning appears after 10 minutes. Fix 3 (watchdog) and a shorter connect timeout
+  would make that visible sooner.
 
 **Not built yet**
 

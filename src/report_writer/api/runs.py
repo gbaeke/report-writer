@@ -80,6 +80,7 @@ class RunDetail(RunSummary):
     definition: DefinitionIn
     report: str | None
     stalled: bool
+    throttled: bool  # the model is rate limiting this run right now: slower, retrying by itself
     plan: list[TodoOut]
     sections: list[SectionOut]
     events: list[EventOut]
@@ -104,6 +105,7 @@ def detail(session: SessionDep, run: Run, settings: Settings) -> RunDetail:
             "definition": run.definition,
             "report": run.report,
             "stalled": runs.is_stalled(session, run, settings.stall_after_seconds),
+            "throttled": runs.is_throttled(session, run),
             "plan": [TodoOut(content=str(t.get("content", "")), status=str(t.get("status", ""))) for t in todos],
             "sections": [SectionOut.model_validate(s) for s in sections],
             "events": [EventOut.model_validate(e) for e in events],

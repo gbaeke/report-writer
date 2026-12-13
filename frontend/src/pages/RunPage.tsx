@@ -5,6 +5,7 @@ import {
   CircleCheck,
   CircleDashed,
   Clock,
+  Gauge,
   Download,
   LoaderCircle,
   Send,
@@ -83,11 +84,11 @@ export function RunPage() {
             {timeAgo(r.created_at)} · {r.id}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <StatusBadge status={r.status} />
+        <div className="flex items-center gap-2 text-sm">
+          <StatusBadge status={r.status} large />
           {active && r.queue_position == null && info.data?.demo_mode && me?.user.is_admin && (
             <button
-              className="btn-ghost"
+              className="btn-ghost h-8"
               onClick={() => kill.mutate(path)}
               disabled={kill.isPending || r.status === 'waiting'}
               title="Demo: the worker that runs the next step exits hard; the other worker carries on"
@@ -96,12 +97,12 @@ export function RunPage() {
             </button>
           )}
           {active && (
-            <button className="btn-ghost" onClick={() => cancel.mutate(path)} disabled={cancel.isPending}>
+            <button className="btn-ghost h-8" onClick={() => cancel.mutate(path)} disabled={cancel.isPending}>
               Cancel
             </button>
           )}
           {(finished || stuckCancel) && (
-            <button className="btn-danger" onClick={() => remove.mutate(path)} disabled={remove.isPending}>
+            <button className="btn-danger h-8" onClick={() => remove.mutate(path)} disabled={remove.isPending}>
               <Trash2 className="size-4" /> Delete
             </button>
           )}
@@ -119,6 +120,11 @@ export function RunPage() {
       {r.status === 'failed' && (
         <Banner tone="danger" icon={CircleAlert} title="The run failed">
           {r.error}
+        </Banner>
+      )}
+      {r.throttled && !r.stalled && (
+        <Banner tone="warn" icon={Gauge} title="The model is busy">
+          The model is overloaded right now, so this run goes slower. Please be patient: it continues by itself.
         </Banner>
       )}
       {r.stalled && (
@@ -260,6 +266,7 @@ function Plan({ todos }: { todos: TodoOut[] }) {
 const kindStyle: Record<string, string> = {
   error: 'text-danger',
   warning: 'text-warn',
+  throttle: 'text-warn',
   question: 'text-warn',
   answer: 'text-accent',
   section: 'text-ok',

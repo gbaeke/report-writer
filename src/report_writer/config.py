@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     model_api_key: SecretStr = SecretStr("not-needed")
     model_timeout_seconds: float = 120
     # retries of a model call on 429, 5xx, timeouts and connection errors, with backoff (honours Retry-After)
-    model_max_retries: int = 6
+    model_max_retries: int = 10  # without Retry-After the backoff caps at 8 s: 10 retries cover about a minute
 
     # admission: runs beyond these limits wait in the app's own queue, unsent to the scheduler, until a slot is free.
     # Keep the total below what the model quota carries. A run waiting for an answer takes no slot.

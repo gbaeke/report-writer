@@ -13,12 +13,17 @@ const styles: Record<string, { label: string; className: string; icon: typeof Cl
 
 export const TERMINAL = new Set(['completed', 'failed', 'cancelled'])
 
-export function StatusBadge({ status }: { status: string }) {
+/** `large` matches the header buttons (text-sm, same height), so badge and buttons share one text line. */
+export function StatusBadge({ status, large = false }: { status: string; large?: boolean }) {
   const s = styles[status] ?? { label: status, className: 'text-fg-muted bg-muted', icon: Clock }
   const Icon = s.icon
   return (
     <span
-      className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium', s.className)}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full font-medium',
+        large ? 'h-8 px-3 text-sm' : 'px-2.5 py-0.5 text-xs',
+        s.className,
+      )}
     >
       <Icon className={cn('size-3.5', status === 'running' && 'animate-spin')} />
       {s.label}

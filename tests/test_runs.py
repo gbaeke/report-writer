@@ -274,3 +274,20 @@ def test_runs_over_the_limit_wait_in_the_app_queue(client, runner, session_facto
     runs.reconcile(session_factory, runner, LIMITS)
     assert list(runner.started) == ids[:3]
     assert client.get(f"/api/runs/{ids[2]}").json()["queue_position"] is None
+
+
+def test_a_429_from_the_model_shows_the_run_as_throttled(client, runner, run, session_factory, monkeypatch):
+    import httpx
+
+    from report_writer import agent
+
+    rid = run["id"]
+    runner.states[rid] = RunState("running")
+    monkeypatch.setattr(agent, "get_config", lambda: {"configurable": {"thread_id": rid}})
+    reporter = agent.ThrottleReporter(Progress(session_factory, "w1"))
+    assert client.get(f"/api/runs/{rid}").json()["throttled"] is False
+    for status in (200, 429, 429):  # the second 429 within 30 s is not noted again
+        reporter(httpx.Response(status))
+    detail = client.get(f"/api/runs/{rid}").json()
+    assert detail["throttled"] is True
+    assert [e["kind"] for e in detail["events"]].count("throttle") == 1

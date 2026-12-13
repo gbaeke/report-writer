@@ -225,6 +225,10 @@ export type RunDetail = {
      */
     stalled: boolean;
     /**
+     * Throttled
+     */
+    throttled: boolean;
+    /**
      * Plan
      */
     plan: Array<TodoOut>;

@@ -280,6 +280,15 @@ def request_crash(session: Session, run: Run) -> None:
     session.commit()
 
 
+def is_throttled(session: Session, run: Run, within_seconds: int = 60) -> bool:
+    """Active and the model refused a call with 429 recently: the run is slowed down, not stuck."""
+    if run.status in TERMINAL or in_app_queue(run):
+        return False
+    since = datetime.now(UTC) - timedelta(seconds=within_seconds)
+    hit = select(RunEvent.id).where(RunEvent.run_id == run.id, RunEvent.kind == "throttle", RunEvent.at > since)
+    return session.scalar(hit.limit(1)) is not None
+
+
 def is_stalled(session: Session, run: Run, after_seconds: int) -> bool:
     """Active, but no event for a long time: something is stuck (or a step is unusually slow)."""
     if run.status not in ("running", "queued", "cancelling") or in_app_queue(run):

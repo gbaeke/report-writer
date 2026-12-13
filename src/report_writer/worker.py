@@ -13,7 +13,7 @@ import threading
 from durabletask.azuremanaged.worker import DurableTaskSchedulerWorker
 from sqlalchemy.orm import sessionmaker
 
-from .agent import build_agent, make_model
+from .agent import ThrottleReporter, build_agent, make_model
 from .config import get_settings
 from .db import make_engine, run_migrations
 from .durable import checkpoint_pool, dts_options, make_checkpointer, register
@@ -30,7 +30,9 @@ def main() -> None:
     engine = make_engine(settings)
     progress = Progress(sessionmaker(engine, expire_on_commit=False), settings.worker_name)
     pool = checkpoint_pool(settings)
-    registration = register(build_agent(make_model(settings), progress), make_checkpointer(pool))
+    registration = register(
+        build_agent(make_model(settings, ThrottleReporter(progress)), progress), make_checkpointer(pool)
+    )
 
     worker = DurableTaskSchedulerWorker(**dts_options(settings))
     registration.register(worker)
