@@ -16,8 +16,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .api.errors import ApiError
+from .documents import source_name
 from .durable import Runner, RunState
-from .models import ReportDefinition, Run, RunEvent
+from .models import ReportDefinition, Run, RunEvent, SourceFile
 
 log = logging.getLogger(__name__)
 START_GRACE = timedelta(seconds=30)
@@ -57,6 +58,13 @@ def brief(d: dict[str, Any]) -> str:
         lines.append("Split the length over the sections and write each at its full length the first time.")
     if d["guidance"]:
         lines.append(f"Guidance: {d['guidance']}")
+    if d.get("sources"):
+        lines.append(
+            "Source documents (Markdown, in /sources/): "
+            + ", ".join(d["sources"])
+            + ". Base the report on them and cite them by their original name, without the .md, as"
+            " (Customer survey.docx, section or page)."
+        )
     lines.append(
         "Questions to the user: allowed, at most one."
         if d["allow_questions"]
@@ -84,6 +92,13 @@ def start_run(
     owner_name: str = "",
 ) -> Run:
     data = snapshot(definition)
+    documents = {
+        source_name(f.name): f.markdown
+        for f in session.scalars(
+            select(SourceFile).where(SourceFile.definition_id == definition.id).order_by(SourceFile.name)
+        )
+    }
+    data["sources"] = list(documents)
     run = Run(
         id=f"run-{uuid.uuid4().hex[:12]}",
         definition_id=definition.id,
@@ -96,6 +111,7 @@ def start_run(
     session.add(run)
     add_event(session, run, "status", "Queued")
     session.commit()
+    runner.put_sources(run.id, documents)  # the run's own copy: later changes to the files don't affect it
     admit(session, runner, limits)
     session.refresh(run)
     if run.status == "failed":
@@ -267,6 +283,7 @@ def delete(session: Session, runner: Runner, run: Run, *, stuck_after: int | Non
         if not stuck:
             raise
         log.warning("Could not purge stuck run %s from the scheduler", run.id, exc_info=True)
+    runner.delete_files(run.id)
     session.delete(run)
     session.commit()
 

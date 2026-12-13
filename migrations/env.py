@@ -7,7 +7,7 @@ from report_writer.models import Base
 
 MIGRATION_LOCK = 0x6D6967  # any constant: one migration run at a time, however many replicas start together
 # tables a library creates and migrates itself (e.g. LangGraph's checkpoint* tables): not ours to diff or migrate
-EXTERNAL_TABLE_PREFIXES: tuple[str, ...] = ("checkpoint",)  # LangGraph PostgresSaver
+EXTERNAL_TABLE_PREFIXES: tuple[str, ...] = ("checkpoint", "store")  # LangGraph PostgresSaver and PostgresStore
 
 
 def include_name(name: str | None, type_: str, _parent_names: object) -> bool:

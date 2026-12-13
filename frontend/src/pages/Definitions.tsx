@@ -56,6 +56,7 @@ export function Definitions() {
                 {d.audience || 'General readers'} · about {d.length_words} words ·{' '}
                 {d.sections?.length ? `${d.sections.length} fixed sections` : 'outline by the agent'} ·{' '}
                 {d.allow_questions ? 'may ask you a question' : 'no questions'}
+                {d.files.length > 0 && ` · ${d.files.length} source document${d.files.length === 1 ? '' : 's'}`}
               </p>
             </div>
             <div className="flex gap-2">

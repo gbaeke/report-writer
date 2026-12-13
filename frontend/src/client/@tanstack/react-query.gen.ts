@@ -3,8 +3,8 @@
 import { type DefaultError, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { answerRun, cancelRun, createDefinition, deleteDefinition, deleteRun, getDefinition, getRun, health, info, killWorker, listDefinitions, listRuns, me, type Options, startRun, updateDefinition } from '../sdk.gen';
-import type { AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunsData, ListRunsResponse, MeData, MeResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse } from '../types.gen';
+import { answerRun, cancelRun, createDefinition, deleteDefinition, deleteFile, deleteRun, getDefinition, getRun, health, info, killWorker, listDefinitions, listRunFiles, listRuns, me, type Options, readRunFile, reportPdf, startRun, updateDefinition, uploadFile } from '../sdk.gen';
+import type { AnswerRunData, AnswerRunError, AnswerRunResponse, CancelRunData, CancelRunError, CancelRunResponse, CreateDefinitionData, CreateDefinitionError, CreateDefinitionResponse, DeleteDefinitionData, DeleteDefinitionError, DeleteDefinitionResponse, DeleteFileData, DeleteFileError, DeleteFileResponse, DeleteRunData, DeleteRunError, DeleteRunResponse, GetDefinitionData, GetDefinitionError, GetDefinitionResponse, GetRunData, GetRunError, GetRunResponse, HealthData, HealthResponse, InfoData, InfoResponse, KillWorkerData, KillWorkerError, KillWorkerResponse, ListDefinitionsData, ListDefinitionsResponse, ListRunFilesData, ListRunFilesError, ListRunFilesResponse, ListRunsData, ListRunsResponse, MeData, MeResponse, ReadRunFileData, ReadRunFileError, ReadRunFileResponse, ReportPdfData, ReportPdfError, ReportPdfResponse, StartRunData, StartRunError, StartRunResponse, UpdateDefinitionData, UpdateDefinitionError, UpdateDefinitionResponse, UploadFileData, UploadFileError, UploadFileResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -164,6 +164,45 @@ export const updateDefinitionMutation = (options?: Partial<Options<UpdateDefinit
     return mutationOptions;
 };
 
+/**
+ * Upload File
+ *
+ * Attach a source document. It is converted to Markdown now, once, so a file that can't be read is refused here
+ * instead of failing a run later.
+ */
+export const uploadFileMutation = (options?: Partial<Options<UploadFileData>>): UseMutationOptions<UploadFileResponse, UploadFileError, Options<UploadFileData>> => {
+    const mutationOptions: UseMutationOptions<UploadFileResponse, UploadFileError, Options<UploadFileData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await uploadFile({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Delete File
+ *
+ * Runs keep their own copy, so they survive this.
+ */
+export const deleteFileMutation = (options?: Partial<Options<DeleteFileData>>): UseMutationOptions<DeleteFileResponse, DeleteFileError, Options<DeleteFileData>> => {
+    const mutationOptions: UseMutationOptions<DeleteFileResponse, DeleteFileError, Options<DeleteFileData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteFile({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
 export const infoQueryKey = (options?: Options<InfoData>) => createQueryKey('info', options);
 
 /**
@@ -305,3 +344,61 @@ export const killWorkerMutation = (options?: Partial<Options<KillWorkerData>>): 
     };
     return mutationOptions;
 };
+
+export const listRunFilesQueryKey = (options: Options<ListRunFilesData>) => createQueryKey('listRunFiles', options);
+
+/**
+ * List Run Files
+ *
+ * The run's file space: its source documents and the notes the agent wrote.
+ */
+export const listRunFilesOptions = (options: Options<ListRunFilesData>) => queryOptions<ListRunFilesResponse, ListRunFilesError, ListRunFilesResponse, ReturnType<typeof listRunFilesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listRunFiles({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listRunFilesQueryKey(options)
+});
+
+export const readRunFileQueryKey = (options: Options<ReadRunFileData>) => createQueryKey('readRunFile', options);
+
+/**
+ * Read Run File
+ */
+export const readRunFileOptions = (options: Options<ReadRunFileData>) => queryOptions<ReadRunFileResponse, ReadRunFileError, ReadRunFileResponse, ReturnType<typeof readRunFileQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await readRunFile({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: readRunFileQueryKey(options)
+});
+
+export const reportPdfQueryKey = (options: Options<ReportPdfData>) => createQueryKey('reportPdf', options);
+
+/**
+ * Report Pdf
+ *
+ * The report rendered as PDF, on request, from the latest text.
+ */
+export const reportPdfOptions = (options: Options<ReportPdfData>) => queryOptions<ReportPdfResponse, ReportPdfError, ReportPdfResponse, ReturnType<typeof reportPdfQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await reportPdf({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: reportPdfQueryKey(options)
+});

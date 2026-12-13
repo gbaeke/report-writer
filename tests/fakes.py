@@ -19,6 +19,7 @@ class FakeRunner:
         self.cancelled: list[str] = []
         self.deleted: list[str] = []
         self.fail_start = False
+        self.files: dict[str, dict[str, str]] = {}
 
     def start(self, run_id: str, brief: str) -> None:
         if self.fail_start:
@@ -37,6 +38,20 @@ class FakeRunner:
 
     def delete(self, run_id: str) -> None:
         self.deleted.append(run_id)
+
+    # the run's file space, in memory: {run_id: {path: text}}
+    def put_sources(self, run_id: str, documents: dict[str, str]) -> None:
+        for name, text in documents.items():
+            self.files.setdefault(run_id, {})[f"/sources/{name}"] = text
+
+    def list_files(self, run_id: str) -> list[tuple[str, int]]:
+        return [(path, len(text)) for path, text in self.files.get(run_id, {}).items()]
+
+    def read_file(self, run_id: str, path: str) -> str | None:
+        return self.files.get(run_id, {}).get(path)
+
+    def delete_files(self, run_id: str) -> None:
+        self.files.pop(run_id, None)
 
 
 def call(name: str, call_id: str, **args: Any) -> AIMessage:

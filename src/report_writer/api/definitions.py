@@ -4,13 +4,14 @@ Everyone signed in can see and start every definition; only admins create, chang
 
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from ..auth import User, UserDep
 from ..db import SessionDep
-from ..models import ReportDefinition
+from ..documents import MAX_BYTES, DocumentError, to_markdown
+from ..models import ReportDefinition, SourceFile
 from .errors import ApiError, get_or_404
 
 router = APIRouter(prefix="/definitions", tags=["definitions"])
@@ -28,12 +29,23 @@ class DefinitionIn(BaseModel):
     allow_questions: bool = True
 
 
+class SourceFileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    content_type: str
+    size: int
+    created_at: datetime
+
+
 class DefinitionOut(DefinitionIn):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     created_at: datetime
     updated_at: datetime
+    files: list[SourceFileOut]  # source documents: a run copies them (as Markdown) into its /sources/ folder
 
 
 def _admin_only(user: User) -> None:
@@ -82,4 +94,35 @@ def delete_definition(definition_id: int, session: SessionDep, user: UserDep) ->
     """Runs keep their own copy of the definition, so they survive this."""
     _admin_only(user)
     session.delete(get_or_404(session, ReportDefinition, definition_id))
+    session.commit()
+
+
+@router.post("/{definition_id}/files", status_code=201)
+def upload_file(definition_id: int, file: UploadFile, session: SessionDep, user: UserDep) -> SourceFileOut:
+    """Attach a source document. It is converted to Markdown now, once, so a file that can't be read is refused here
+    instead of failing a run later."""
+    _admin_only(user)
+    definition = get_or_404(session, ReportDefinition, definition_id)
+    name = (file.filename or "document").strip()
+    if any(f.name == name for f in definition.files):
+        raise ApiError("duplicate", f"{name} is already attached. Remove it first to replace it.", 409)
+    data = file.file.read(MAX_BYTES + 1)  # a sync route runs in the threadpool: conversion doesn't block
+    try:
+        markdown = to_markdown(name, data)
+    except DocumentError as e:
+        raise ApiError("unreadable_file", str(e), 422) from e
+    source = SourceFile(name=name, content_type=file.content_type or "", size=len(data), data=data, markdown=markdown)
+    definition.files.append(source)
+    session.commit()
+    return SourceFileOut.model_validate(source)
+
+
+@router.delete("/{definition_id}/files/{file_id}", status_code=204)
+def delete_file(definition_id: int, file_id: int, session: SessionDep, user: UserDep) -> None:
+    """Runs keep their own copy, so they survive this."""
+    _admin_only(user)
+    source = session.get(SourceFile, file_id)
+    if source is None or source.definition_id != definition_id:
+        raise ApiError("not_found", f"File {file_id} not found", 404)
+    session.delete(source)
     session.commit()

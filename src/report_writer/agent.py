@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 from deepagents import create_deep_agent
+from deepagents.backends.protocol import BackendProtocol
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, TodoListMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain.tools import ToolRuntime, tool
@@ -31,18 +32,24 @@ from .progress import Progress
 
 # create_deep_agent always adds filesystem tools and `task` (a general-purpose sub-agent): the model never sees them
 ALLOWED_TOOLS = {"write_todos", "research", "save_section", "save_report", "ask_user"}
+# with a file space (files.RunFiles): deepagents' own file tools, on the run's folder tree in PostgreSQL
+FILE_TOOLS = {"ls", "read_file", "write_file", "edit_file", "glob", "grep"}
 
 SYSTEM_PROMPT = """You write business reports. The user message holds the report definition.
 
 Work in this order:
-1. Make a plan with write_todos: one todo per section, then one for the executive summary. Keep it updated as you go.
-2. If something essential is unclear, call ask_user once with one short, concrete question. If questions are
+1. If the definition lists source documents: they are in /sources/ (ls, read_file; read long files in parts with
+   offset and limit). Read them first and write the facts you need, each with its source, to /notes/ (write_file).
+   Base the report on them and cite them. /sources/ is read-only; /notes/ is yours.
+2. Make a plan with write_todos: one todo per section, then one for the executive summary. Keep it updated as you go.
+3. If something essential is unclear, call ask_user once with one short, concrete question. If questions are
    switched off, or nothing essential is unclear, make a reasonable assumption and state it in the report.
-3. For each section, in order: call research for it, write it (Markdown, no heading, within the word budget), then
+4. For each section, in order: gather what it needs (your notes, the sources, or research when the sources
+   don't cover it), write it (Markdown, no heading, within the word budget), then
    call save_section with its number, title and text. Text that is not saved with save_section is lost.
    Never put section text in your replies.
-4. Call save_report with the report title and an executive summary of 3 to 5 Markdown bullets.
-5. Reply with one sentence. Do not use any other tools."""
+5. Call save_report with the report title and an executive summary of 3 to 5 Markdown bullets.
+6. Reply with one sentence. Do not use any other tools."""
 
 
 class ThrottleReporter:
@@ -95,7 +102,12 @@ def run_id_of(config: Any) -> str:
     return str((config or {}).get("configurable", {}).get("thread_id", ""))
 
 
-def build_agent(model: BaseChatModel, progress: Progress, checkpointer: Checkpointer = None):
+def build_agent(
+    model: BaseChatModel,
+    progress: Progress,
+    checkpointer: Checkpointer = None,
+    files: BackendProtocol | None = None,
+):
     """The compiled graph. No checkpointer for Durable Task (attach_durability gives it the PostgresSaver); tests
     running it in-process pass one, which interrupt() needs."""
 
@@ -134,7 +146,10 @@ def build_agent(model: BaseChatModel, progress: Progress, checkpointer: Checkpoi
         answer = interrupt({"question": question})
         return f"The user answered: {answer}"
 
-    middleware: list[AgentMiddleware[Any, Any, Any]] = [TodoListMiddleware(), RunMiddleware(progress)]
+    middleware: list[AgentMiddleware[Any, Any, Any]] = [
+        TodoListMiddleware(),
+        RunMiddleware(progress, ALLOWED_TOOLS | (FILE_TOOLS if files else set())),
+    ]
     return create_deep_agent(
         model=model,
         tools=[research, save_section, save_report, ask_user],
@@ -142,21 +157,22 @@ def build_agent(model: BaseChatModel, progress: Progress, checkpointer: Checkpoi
         # write_todos (the plan the UI shows) is not a deepagents default for every model: add it explicitly
         middleware=middleware,
         checkpointer=checkpointer,
+        backend=files,  # None: deepagents' default (files in the agent state), unused without file tools
     )
 
 
 class RunMiddleware(AgentMiddleware):
     """Keeps the agent to its tools, writes the timeline, and (demo mode) lets a worker die on request."""
 
-    def __init__(self, progress: Progress) -> None:
+    def __init__(self, progress: Progress, allowed: set[str] = ALLOWED_TOOLS) -> None:
         super().__init__()
-        self.progress = progress
+        self.progress, self.allowed = progress, allowed
 
     # --- model calls
     def _before_model(self, request: ModelRequest) -> tuple[str, ModelRequest]:
         run_id = run_id_of(get_config())
         self._maybe_crash(run_id)
-        tools = [t for t in request.tools if _tool_name(t) in ALLOWED_TOOLS]
+        tools = [t for t in request.tools if _tool_name(t) in self.allowed]
         return run_id, request.override(tools=tools)
 
     def _after_model(self, run_id: str, response: ModelResponse) -> None:
@@ -186,7 +202,7 @@ class RunMiddleware(AgentMiddleware):
         call = request.tool_call
         run_id = run_id_of(request.runtime.config)
         self._maybe_crash(run_id)
-        if call["name"] not in ALLOWED_TOOLS:
+        if call["name"] not in self.allowed:
             return ToolMessage(f"Tool {call['name']} is not available.", tool_call_id=call["id"] or "", status="error")
         try:
             result = handler(request)
@@ -224,5 +240,13 @@ def _describe(call: Any) -> str:
             return "Asking you a question"
         case "save_report":
             return "Assembling the report"
+        case "read_file":
+            return f"Reading {args.get('file_path', '')}"
+        case "write_file" | "edit_file":
+            return f"Writing {args.get('file_path', '')}"
+        case "ls" | "glob":
+            return f"Looking at {args.get('path') or args.get('pattern') or '/'}"
+        case "grep":
+            return f"Searching the files for {args.get('pattern', '')!r}"
         case name:
             return f"Calling {name}"

@@ -1,15 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, FileText, Trash2, Upload } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import {
   createDefinitionMutation,
+  deleteFileMutation,
   getDefinitionOptions,
+  getDefinitionQueryKey,
   listDefinitionsQueryKey,
   updateDefinitionMutation,
+  uploadFileMutation,
 } from '@/client/@tanstack/react-query.gen'
-import type { DefinitionIn, DefinitionOut } from '@/client/types.gen'
+import type { DefinitionIn, DefinitionOut, SourceFileOut } from '@/client/types.gen'
 import { errorMessage } from '@/lib/api'
 
 const EMPTY: DefinitionIn = {
@@ -124,8 +127,92 @@ function Form({ initial }: { initial?: DefinitionOut }) {
       <button className="btn-primary" disabled={create.isPending || update.isPending}>
         {initial ? 'Save' : 'Create'}
       </button>
+      {initial ? (
+        <SourceDocuments definitionId={initial.id} files={initial.files} />
+      ) : (
+        <p className="text-xs text-fg-muted">Create the definition first, then attach source documents to it.</p>
+      )}
     </form>
   )
+}
+
+/** Documents the agent reads for every run of this definition. Each change is saved right away (no Save needed). */
+function SourceDocuments({ definitionId, files: initialFiles }: { definitionId: number; files: SourceFileOut[] }) {
+  const qc = useQueryClient()
+  const [files, setFiles] = useState(initialFiles)
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: getDefinitionQueryKey({ path: { definition_id: definitionId } }) })
+    void qc.invalidateQueries({ queryKey: listDefinitionsQueryKey() })
+  }
+  const onError = (err: unknown) => toast.error(errorMessage(err))
+  const upload = useMutation({
+    ...uploadFileMutation(),
+    onSuccess: (file) => {
+      setFiles((fs) => [...fs, file].sort((a, b) => a.name.localeCompare(b.name)))
+      refresh()
+    },
+    onError,
+  })
+  const remove = useMutation({ ...deleteFileMutation(), onSuccess: refresh, onError })
+
+  const add = (list: FileList | null) => {
+    for (const file of list ?? []) upload.mutate({ path: { definition_id: definitionId }, body: { file } })
+  }
+
+  return (
+    <section className="card space-y-3">
+      <div>
+        <h2 className="font-semibold">Source documents</h2>
+        <p className="text-xs text-fg-muted">
+          PDF, Word, Excel, CSV, Markdown or text, up to 20 MB. They are converted to text on upload; every run reads
+          its own copy. Changes here are saved right away.
+        </p>
+      </div>
+      {files.length > 0 && (
+        <ul className="divide-y divide-border">
+          {files.map((f) => (
+            <li key={f.id} className="flex items-center gap-2 py-1.5">
+              <FileText className="size-4 shrink-0 text-fg-muted" />
+              <span className="min-w-0 flex-1 truncate">{f.name}</span>
+              <span className="text-xs text-fg-muted tabular-nums">{formatSize(f.size)}</span>
+              <button
+                type="button"
+                className="btn-ghost px-2"
+                aria-label={`Remove ${f.name}`}
+                disabled={remove.isPending}
+                onClick={() =>
+                  remove.mutate(
+                    { path: { definition_id: definitionId, file_id: f.id } },
+                    { onSuccess: () => setFiles((fs) => fs.filter((x) => x.id !== f.id)) },
+                  )
+                }
+              >
+                <Trash2 className="size-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <label className="btn-ghost w-fit cursor-pointer border border-border">
+        <Upload className="size-4" /> {upload.isPending ? 'Converting…' : 'Add documents'}
+        <input
+          type="file"
+          multiple
+          className="hidden"
+          accept=".pdf,.docx,.xlsx,.csv,.md,.txt,.html"
+          disabled={upload.isPending}
+          onChange={(e) => {
+            add(e.target.files)
+            e.target.value = ''
+          }}
+        />
+      </label>
+    </section>
+  )
+}
+
+function formatSize(bytes: number) {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {

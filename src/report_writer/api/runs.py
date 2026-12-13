@@ -4,14 +4,15 @@ the worker it runs on. Status comes from the scheduler in the background and on 
 Access: a run belongs to the user who started it. Users see and act on their own runs only (someone else's run is a
 404, so its existence isn't revealed); admins (the Reports.Admin app role) see every run. Sign-in off: everything."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .. import runs
+from .. import documents, runs
 from ..auth import User, UserDep
 from ..config import Settings
 from ..db import SessionDep
@@ -84,6 +85,15 @@ class RunDetail(RunSummary):
     plan: list[TodoOut]
     sections: list[SectionOut]
     events: list[EventOut]
+
+
+class RunFileOut(BaseModel):
+    path: str  # /sources/... (the run's documents, read-only) or /notes/... (the agent's scratch space)
+    size: int  # characters
+
+
+class RunFileContent(RunFileOut):
+    content: str
 
 
 class AnswerIn(BaseModel):
@@ -192,3 +202,37 @@ def kill_worker(run_id: str, session: SessionDep, settings: SettingsDep, user: U
     run = _run(session, run_id, user)
     runs.request_crash(session, run)
     return detail(session, run, settings)
+
+
+@router.get("/runs/{run_id}/files")
+def list_run_files(run_id: str, session: SessionDep, runner: RunnerDep, user: UserDep) -> list[RunFileOut]:
+    """The run's file space: its source documents and the notes the agent wrote."""
+    run = _run(session, run_id, user)
+    return [RunFileOut(path=path, size=size) for path, size in runner.list_files(run.id)]
+
+
+@router.get("/runs/{run_id}/file")
+def read_run_file(run_id: str, path: str, session: SessionDep, runner: RunnerDep, user: UserDep) -> RunFileContent:
+    run = _run(session, run_id, user)
+    content = runner.read_file(run.id, path)
+    if content is None:
+        raise ApiError("not_found", f"No file {path} in this run", 404)
+    return RunFileContent(path=path, size=len(content), content=content)
+
+
+@router.get(
+    "/runs/{run_id}/report.pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}, "description": "The report as PDF"}},
+)
+def report_pdf(run_id: str, session: SessionDep, user: UserDep) -> Response:
+    """The report rendered as PDF, on request, from the latest text."""
+    run = _run(session, run_id, user)
+    if not run.report:
+        raise ApiError("no_report", "This run has no report yet.", 409)
+    name = re.sub(r"[^A-Za-z0-9 ._-]+", "", run.title).strip() or "report"
+    return Response(
+        documents.report_pdf(run.report),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'},
+    )

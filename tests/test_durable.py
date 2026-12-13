@@ -19,9 +19,17 @@ from durabletask.azuremanaged.worker import DurableTaskSchedulerWorker
 from langchain_core.messages import AIMessage
 from sqlalchemy import select
 
-from report_writer import runs
+from report_writer import files, runs
 from report_writer.agent import build_agent
-from report_writer.durable import DurableRunner, RunState, checkpoint_pool, dts_options, make_checkpointer, register
+from report_writer.durable import (
+    DurableRunner,
+    RunState,
+    checkpoint_pool,
+    dts_options,
+    make_checkpointer,
+    make_store,
+    register,
+)
 from report_writer.models import Run, RunEvent, RunSection
 from report_writer.progress import Progress
 
@@ -118,6 +126,59 @@ def test_waiting_run(settings, session_factory, cancel):
 
         runner.delete(run_id)
         assert checkpointer.get_tuple({"configurable": {"thread_id": run_id, "checkpoint_ns": ""}}) is None
+    finally:
+        worker.stop()
+        sdk.close()
+        pool.close()
+
+
+def test_file_space(settings, session_factory):
+    """The agent reads its run's sources and writes notes with deepagents' file tools, from inside durable steps,
+    into the run's own folder in PostgreSQL; /sources/ stays read-only."""
+    settings = settings.model_copy(update={"dts_endpoint": TEST_DTS_ENDPOINT, "dts_taskhub": "report-writer-test"})
+    progress = Progress(session_factory, "e2e-worker")
+    model = scripted(
+        [
+            call("read_file", "c1", file_path="/sources/brief.md"),
+            call("write_file", "c2", file_path="/notes/facts.md", content="- 60,000 points in Flanders"),
+            call("write_file", "c3", file_path="/sources/brief.md", content="overwritten"),
+            AIMessage("Done."),
+        ]
+    )
+    graph_name = f"e2e_{uuid.uuid4().hex[:8]}"
+    pool = checkpoint_pool(settings)
+    checkpointer, store = make_checkpointer(pool), make_store(pool)
+    worker = DurableTaskSchedulerWorker(**dts_options(settings))
+    register(build_agent(model, progress, files=files.RunFiles(store)), checkpointer, graph_name).register(worker)
+    worker.start()
+    sdk = DurableTaskSchedulerClient(**dts_options(settings))
+    try:
+        client_side = register(build_agent(scripted([]), progress), checkpointer, graph_name)
+        runner = DurableRunner(client_side, sdk, checkpointer)
+        run_id, other = f"run-{uuid.uuid4().hex[:12]}", f"run-{uuid.uuid4().hex[:12]}"
+        with session_factory() as s:
+            s.add(Run(id=run_id, definition={}, title="t", status="running", submitted_at=datetime.now(UTC)))
+            s.commit()
+        files.put_sources(store, run_id, {"brief.md": "# Brief\n\nThe region is Flanders."})
+        files.put_sources(store, other, {"secret.md": "not yours"})
+
+        runner.start(run_id, "Write a short report.")
+        state = wait_for(lambda: runner.state(run_id), lambda st: st.status != "running")
+        assert state.status == "completed", state.error
+
+        assert files.read_file(store, run_id, "/notes/facts.md") == "- 60,000 points in Flanders"
+        assert files.read_file(store, run_id, "/sources/brief.md") == "# Brief\n\nThe region is Flanders."
+        assert [path for path, _ in files.list_files(store, run_id)] == ["/sources/brief.md", "/notes/facts.md"]
+        reader = build_agent(scripted([]), progress, checkpointer=checkpointer)  # messages are stored as deltas
+        messages = reader.get_state({"configurable": {"thread_id": run_id}}).values["messages"]
+        tool_results = [m.content for m in messages if m.type == "tool"]
+        assert any("The region is Flanders." in str(r) for r in tool_results)  # the read reached the model
+        assert any("read-only" in str(r) for r in tool_results)
+
+        runner.delete(run_id)
+        files.delete_run_files(store, run_id)
+        files.delete_run_files(store, other)
+        assert files.list_files(store, run_id) == []
     finally:
         worker.stop()
         sdk.close()

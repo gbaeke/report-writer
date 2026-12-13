@@ -91,19 +91,21 @@ def _durable_runner(settings: Settings, session_factory: sessionmaker) -> tuple[
     from durabletask.azuremanaged.client import DurableTaskSchedulerClient
 
     from ..agent import build_agent, make_model
-    from ..durable import DurableRunner, checkpoint_pool, dts_options, make_checkpointer, register
+    from ..durable import DurableRunner, checkpoint_pool, dts_options, make_checkpointer, make_store, register
+    from ..files import RunFiles
     from ..progress import Progress
 
     pool = checkpoint_pool(settings)
-    checkpointer = make_checkpointer(pool)
-    registration = register(build_agent(make_model(settings), Progress(session_factory, "api")), checkpointer)
+    checkpointer, store = make_checkpointer(pool), make_store(pool)
+    agent = build_agent(make_model(settings), Progress(session_factory, "api"), files=RunFiles(store))
+    registration = register(agent, checkpointer)
     sdk = DurableTaskSchedulerClient(**dts_options(settings))
 
     def close() -> None:
         sdk.close()
         pool.close()
 
-    return DurableRunner(registration, sdk, checkpointer), close
+    return DurableRunner(registration, sdk, checkpointer, store), close
 
 
 def _serve_frontend(app: FastAPI, dist: Path) -> None:

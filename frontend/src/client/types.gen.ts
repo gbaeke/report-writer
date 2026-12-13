@@ -15,6 +15,16 @@ export type AnswerIn = {
 };
 
 /**
+ * Body_upload_file
+ */
+export type BodyUploadFile = {
+    /**
+     * File
+     */
+    file: Blob | File;
+};
+
+/**
  * DefinitionIn
  */
 export type DefinitionIn = {
@@ -108,6 +118,10 @@ export type DefinitionOut = {
      * Updated At
      */
     updated_at: string;
+    /**
+     * Files
+     */
+    files: Array<SourceFileOut>;
 };
 
 /**
@@ -243,6 +257,38 @@ export type RunDetail = {
 };
 
 /**
+ * RunFileContent
+ */
+export type RunFileContent = {
+    /**
+     * Path
+     */
+    path: string;
+    /**
+     * Size
+     */
+    size: number;
+    /**
+     * Content
+     */
+    content: string;
+};
+
+/**
+ * RunFileOut
+ */
+export type RunFileOut = {
+    /**
+     * Path
+     */
+    path: string;
+    /**
+     * Size
+     */
+    size: number;
+};
+
+/**
  * RunSummary
  */
 export type RunSummary = {
@@ -316,6 +362,32 @@ export type SectionOut = {
      * Updated At
      */
     updated_at: string;
+};
+
+/**
+ * SourceFileOut
+ */
+export type SourceFileOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Content Type
+     */
+    content_type: string;
+    /**
+     * Size
+     */
+    size: number;
+    /**
+     * Created At
+     */
+    created_at: string;
 };
 
 /**
@@ -555,6 +627,70 @@ export type UpdateDefinitionResponses = {
 
 export type UpdateDefinitionResponse = UpdateDefinitionResponses[keyof UpdateDefinitionResponses];
 
+export type UploadFileData = {
+    body: BodyUploadFile;
+    path: {
+        /**
+         * Definition Id
+         */
+        definition_id: number;
+    };
+    query?: never;
+    url: '/api/definitions/{definition_id}/files';
+};
+
+export type UploadFileErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UploadFileError = UploadFileErrors[keyof UploadFileErrors];
+
+export type UploadFileResponses = {
+    /**
+     * Successful Response
+     */
+    201: SourceFileOut;
+};
+
+export type UploadFileResponse = UploadFileResponses[keyof UploadFileResponses];
+
+export type DeleteFileData = {
+    body?: never;
+    path: {
+        /**
+         * Definition Id
+         */
+        definition_id: number;
+        /**
+         * File Id
+         */
+        file_id: number;
+    };
+    query?: never;
+    url: '/api/definitions/{definition_id}/files/{file_id}';
+};
+
+export type DeleteFileErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteFileError = DeleteFileErrors[keyof DeleteFileErrors];
+
+export type DeleteFileResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteFileResponse = DeleteFileResponses[keyof DeleteFileResponses];
+
 export type InfoData = {
     body?: never;
     path?: never;
@@ -768,3 +904,100 @@ export type KillWorkerResponses = {
 };
 
 export type KillWorkerResponse = KillWorkerResponses[keyof KillWorkerResponses];
+
+export type ListRunFilesData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/files';
+};
+
+export type ListRunFilesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListRunFilesError = ListRunFilesErrors[keyof ListRunFilesErrors];
+
+export type ListRunFilesResponses = {
+    /**
+     * Response List Run Files
+     *
+     * Successful Response
+     */
+    200: Array<RunFileOut>;
+};
+
+export type ListRunFilesResponse = ListRunFilesResponses[keyof ListRunFilesResponses];
+
+export type ReadRunFileData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query: {
+        /**
+         * Path
+         */
+        path: string;
+    };
+    url: '/api/runs/{run_id}/file';
+};
+
+export type ReadRunFileErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadRunFileError = ReadRunFileErrors[keyof ReadRunFileErrors];
+
+export type ReadRunFileResponses = {
+    /**
+     * Successful Response
+     */
+    200: RunFileContent;
+};
+
+export type ReadRunFileResponse = ReadRunFileResponses[keyof ReadRunFileResponses];
+
+export type ReportPdfData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/runs/{run_id}/report.pdf';
+};
+
+export type ReportPdfErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReportPdfError = ReportPdfErrors[keyof ReportPdfErrors];
+
+export type ReportPdfResponses = {
+    /**
+     * The report as PDF
+     */
+    200: Blob | File;
+};
+
+export type ReportPdfResponse = ReportPdfResponses[keyof ReportPdfResponses];

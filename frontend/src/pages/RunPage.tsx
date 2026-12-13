@@ -7,6 +7,8 @@ import {
   Clock,
   Gauge,
   Download,
+  FileText,
+  FolderOpen,
   LoaderCircle,
   Send,
   Skull,
@@ -26,7 +28,9 @@ import {
   getRunQueryKey,
   infoOptions,
   killWorkerMutation,
+  listRunFilesOptions,
   listRunsQueryKey,
+  readRunFileOptions,
 } from '@/client/@tanstack/react-query.gen'
 import type { EventOut, RunDetail, SectionOut, TodoOut } from '@/client/types.gen'
 import { StatusBadge, TERMINAL } from '@/components/StatusBadge'
@@ -142,10 +146,13 @@ export function RunPage() {
           <details className="group">
             <summary className="cursor-pointer text-sm text-fg-muted select-none hover:text-fg">
               <span className="group-open:hidden">Show</span>
-              <span className="hidden group-open:inline">Hide</span> plan and timeline ({r.events.length} events)
+              <span className="hidden group-open:inline">Hide</span> plan, files and timeline ({r.events.length} events)
             </summary>
             <div className="mt-3 grid gap-4 lg:grid-cols-2">
-              <Plan todos={r.plan} />
+              <div className="space-y-4">
+                <Plan todos={r.plan} />
+                <Files runId={r.id} active={false} />
+              </div>
               <Timeline events={r.events} />
             </div>
           </details>
@@ -154,6 +161,7 @@ export function RunPage() {
         <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
           <div className="space-y-4">
             <Plan todos={r.plan} />
+            <Files runId={r.id} active={!TERMINAL.has(r.status)} />
             <Timeline events={r.events} />
           </div>
           <Report run={r} />
@@ -305,6 +313,52 @@ function Timeline({ events }: { events: EventOut[] }) {
   )
 }
 
+/** The run's file space: its source documents (read-only) and the notes the agent writes. Click a file to read it. */
+function Files({ runId, active }: { runId: string; active: boolean }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const files = useQuery({
+    ...listRunFilesOptions({ path: { run_id: runId } }),
+    refetchInterval: active ? 3000 : false,
+  })
+  const content = useQuery({
+    ...readRunFileOptions({ path: { run_id: runId }, query: { path: open ?? '' } }),
+    enabled: open != null,
+    refetchInterval: active && open?.startsWith('/notes/') ? 3000 : false,
+  })
+  if (!files.data?.length) return null
+  return (
+    <section className="card space-y-2">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <FolderOpen className="size-4" /> Files
+      </h2>
+      <ul className="space-y-0.5 text-sm">
+        {files.data.map((f) => (
+          <li key={f.path}>
+            <button
+              className={cn(
+                'flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left hover:bg-muted',
+                open === f.path && 'bg-muted',
+              )}
+              onClick={() => setOpen(open === f.path ? null : f.path)}
+            >
+              <FileText
+                className={cn('size-3.5 shrink-0', f.path.startsWith('/notes/') ? 'text-accent' : 'text-fg-muted')}
+              />
+              <span className="min-w-0 flex-1 truncate">{f.path}</span>
+              <span className="text-xs text-fg-muted tabular-nums">{f.size.toLocaleString()}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <pre className="max-h-80 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">
+          {content.isPending ? 'Loading…' : (content.data?.content ?? errorMessage(content.error))}
+        </pre>
+      )}
+    </section>
+  )
+}
+
 function Report({ run }: { run: RunDetail }) {
   if (run.report) {
     const download = () => {
@@ -315,7 +369,10 @@ function Report({ run }: { run: RunDetail }) {
     }
     return (
       <section className="card space-y-2">
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-1">
+          <a className="btn-ghost" href={`/api/runs/${run.id}/report.pdf`}>
+            <Download className="size-4" /> PDF
+          </a>
           <button className="btn-ghost" onClick={download}>
             <Download className="size-4" /> Markdown
           </button>

@@ -291,3 +291,25 @@ def test_a_429_from_the_model_shows_the_run_as_throttled(client, runner, run, se
     detail = client.get(f"/api/runs/{rid}").json()
     assert detail["throttled"] is True
     assert [e["kind"] for e in detail["events"]].count("throttle") == 1
+
+
+def test_source_documents_reach_the_run_and_the_report_downloads_as_pdf(client, runner, session_factory):
+    definition = client.post("/api/definitions", json=DEFINITION).json()
+    files_url = f"/api/definitions/{definition['id']}/files"
+    res = client.post(files_url, files={"file": ("figures.csv", b"region,points\nFlanders,60000\n", "text/csv")})
+    assert res.status_code == 201, res.text
+    assert client.post(files_url, files={"file": ("app.exe", b"MZ", "application/octet-stream")}).status_code == 422
+    assert [f["name"] for f in client.get(f"/api/definitions/{definition['id']}").json()["files"]] == ["figures.csv"]
+
+    rid = client.post(f"/api/definitions/{definition['id']}/runs").json()["id"]
+    assert "figures.csv.md" in runner.started[rid]  # the brief names the run's sources
+    # the run has its own copy: removing the file from the definition doesn't touch it
+    assert client.delete(f"{files_url}/{res.json()['id']}").status_code == 204
+    assert [f["path"] for f in client.get(f"/api/runs/{rid}/files").json()] == ["/sources/figures.csv.md"]
+    content = client.get(f"/api/runs/{rid}/file", params={"path": "/sources/figures.csv.md"}).json()["content"]
+    assert "Flanders" in content
+
+    assert client.get(f"/api/runs/{rid}/report.pdf").status_code == 409  # no report yet
+    Progress(session_factory).save_report(rid, "EV charging", "- Growing")
+    pdf = client.get(f"/api/runs/{rid}/report.pdf")
+    assert pdf.headers["content-type"] == "application/pdf" and pdf.content.startswith(b"%PDF")

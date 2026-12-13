@@ -16,7 +16,8 @@ from sqlalchemy.orm import sessionmaker
 from .agent import ThrottleReporter, build_agent, make_model
 from .config import get_settings
 from .db import make_engine, run_migrations
-from .durable import checkpoint_pool, dts_options, make_checkpointer, register
+from .durable import checkpoint_pool, dts_options, make_checkpointer, make_store, register
+from .files import RunFiles
 from .middleware import setup_logging
 from .progress import Progress
 
@@ -30,9 +31,9 @@ def main() -> None:
     engine = make_engine(settings)
     progress = Progress(sessionmaker(engine, expire_on_commit=False), settings.worker_name)
     pool = checkpoint_pool(settings)
-    registration = register(
-        build_agent(make_model(settings, ThrottleReporter(progress)), progress), make_checkpointer(pool)
-    )
+    model = make_model(settings, ThrottleReporter(progress))
+    agent = build_agent(model, progress, files=RunFiles(make_store(pool)))  # each run's files, in PostgreSQL
+    registration = register(agent, make_checkpointer(pool))
 
     worker = DurableTaskSchedulerWorker(**dts_options(settings))
     registration.register(worker)

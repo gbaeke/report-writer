@@ -12,10 +12,12 @@ from typing import Any, Literal, Protocol
 from durabletask.azuremanaged.client import DurableTaskSchedulerClient
 from langchain_azure_compute.graph import Registration, attach_durability, sdk_options
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.store.postgres import PostgresStore
 from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
+from . import files
 from .config import Settings
 
 GRAPH_NAME = "report_writer"  # keep it stable: runs in flight are registered under it
@@ -42,6 +44,11 @@ class Runner(Protocol):
     def answer(self, run_id: str, question_id: str, answer: str) -> None: ...
     def cancel(self, run_id: str) -> None: ...
     def delete(self, run_id: str) -> None: ...
+    # the run's file space (files.py): its sources and the agent's notes
+    def put_sources(self, run_id: str, documents: dict[str, str]) -> None: ...
+    def list_files(self, run_id: str) -> list[tuple[str, int]]: ...
+    def read_file(self, run_id: str, path: str) -> str | None: ...
+    def delete_files(self, run_id: str) -> None: ...
 
 
 def dts_options(settings: Settings) -> dict[str, Any]:
@@ -65,6 +72,18 @@ def checkpoint_pool(settings: Settings) -> ConnectionPool[Connection[DictRow]]:
     )
 
 
+def make_store(pool: ConnectionPool[Connection[DictRow]]) -> PostgresStore:
+    """LangGraph's PostgresStore for the agents' file spaces (files.py). It creates its own store* tables."""
+    store = PostgresStore(pool)  # pyright: ignore[reportArgumentType]
+    with pool.connection() as lock:
+        lock.execute("SELECT pg_advisory_lock(%s)", (CHECKPOINT_SETUP_LOCK,))
+        try:
+            store.setup()
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(%s)", (CHECKPOINT_SETUP_LOCK,))
+    return store
+
+
 def make_checkpointer(pool: ConnectionPool[Connection[DictRow]]) -> PostgresSaver:
     """PostgresSaver on the app's database; it creates and migrates its own checkpoint* tables."""
     saver = PostgresSaver(pool)  # pyright: ignore[reportArgumentType]
@@ -82,10 +101,31 @@ def register(graph: Any, checkpointer: PostgresSaver, name: str = GRAPH_NAME) ->
 
 
 class DurableRunner:
-    def __init__(self, registration: Registration, sdk: DurableTaskSchedulerClient, checkpointer: PostgresSaver):
+    def __init__(
+        self,
+        registration: Registration,
+        sdk: DurableTaskSchedulerClient,
+        checkpointer: PostgresSaver,
+        store: PostgresStore | None = None,
+    ):
         self.sdk = sdk
         self.client = registration.client(sdk)
         self.checkpointer = checkpointer
+        self.store = store
+
+    def put_sources(self, run_id: str, documents: dict[str, str]) -> None:
+        if self.store and documents:
+            files.put_sources(self.store, run_id, documents)
+
+    def list_files(self, run_id: str) -> list[tuple[str, int]]:
+        return files.list_files(self.store, run_id) if self.store else []
+
+    def read_file(self, run_id: str, path: str) -> str | None:
+        return files.read_file(self.store, run_id, path) if self.store else None
+
+    def delete_files(self, run_id: str) -> None:
+        if self.store:
+            files.delete_run_files(self.store, run_id)
 
     def start(self, run_id: str, brief: str) -> None:
         # instance id = thread id = run id: one id to find a run in the app, the DTS dashboard and the checkpoints

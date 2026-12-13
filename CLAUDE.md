@@ -41,6 +41,8 @@ uv add PKG / uv add --dev PKG     # never pip; never edit uv.lock by hand
   `durable.py`: the agent on Durable Task (checkpointer, registration, `DurableRunner`). `worker.py`: the worker
   process (`report-writer-worker`). `runs.py`: run lifecycle (start, refresh from the scheduler, answer, cancel).
   `progress.py`: what the agent writes into the app's tables (events, sections, report).
+  `files.py`: each run's file space (`/sources/` read-only, `/notes/`) in LangGraph's PostgresStore, used by
+  deepagents' file tools. `documents.py`: upload conversion to Markdown (markitdown) and the report as PDF (WeasyPrint).
   `auth.py`: optional Entra ID sign-in (backend code flow + PKCE, encrypted session cookie, `UserDep`).
   Access rules: runs are per owner (`oid`), admins (app role `Reports.Admin`) see all; someone else's run is a 404.
 - `src/report_writer/models.py`: SQLAlchemy models. `db.py`: engine, session dependency, migrations. `migrations/`: Alembic.
@@ -74,6 +76,8 @@ uv add PKG / uv add --dev PKG     # never pip; never edit uv.lock by hand
   - No sub-agents behind deepagents' `task` tool: they run inside one tool call and restart from scratch after a crash.
   - Every tool must be safe to run twice (a cut-off step runs again). `ask_user` runs again on resume: nothing before
     `interrupt()` may have side effects.
-  - Keep tool arguments and results small: they still go through DTS. Large material goes to the database.
+  - Keep tool arguments and results small: they still go through DTS. Large material goes to the database; documents
+    go to the run's file space (files.py) and the agent reads them in parts (`read_file` with offset and limit).
+  - Never let the agent's files live in the agent state (deepagents' default backend): that bloats every checkpoint.
   - Keep `GRAPH_NAME` and the tool set stable while runs are in flight; use the adapter's `version=` when they change.
   - Pin and test upgrades of `langchain-azure-compute` (preview) and `deepagents` with `tests/test_durable.py`.

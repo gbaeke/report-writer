@@ -7,11 +7,15 @@ with the agent's state in PostgreSQL.
 ## What it does
 
 1. **Definitions**: describe a kind of report (type, topic, audience, tone, length, optional fixed sections,
-   guidance, whether the agent may ask you something). Three samples are included.
+   guidance, whether the agent may ask you something). Four samples are included.
+   **Source documents**: attach PDF, Word, Excel, CSV, Markdown or text files to a definition. They are converted to
+   Markdown on upload (markitdown); every run gets its own copy in its own folder, reads them with the agent's file
+   tools, keeps notes in a scratch folder and cites its sources. Try the "Northwind Q3 business review" sample.
 2. **Start** a run. It belongs to the scheduler and the workers, not to your browser: close the tab and come back
    whenever you like.
 3. **Follow it**: status, the agent's plan, a timeline of every step (with the worker that did it), sections as they
-   are saved, and the finished report (Markdown, downloadable).
+   are saved, the run's files (its sources and the agent's notes), and the finished report, downloadable as PDF or
+   Markdown.
 4. **Answer questions**: when the agent needs you, the run shows "Needs your answer". It waits durably, without a
    worker busy, until you answer; then it continues.
 5. **See failures**: a failed run shows the error; a run that makes no progress for a while is marked as stalled.
