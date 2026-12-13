@@ -31,6 +31,10 @@ printf '%-12s %-28s %s\n' "python" "$(cat .python-version), Dockerfile" "$(lates
 printf '%-12s %-28s %s\n' "node" "$(grep -o 'node:[0-9]*' Dockerfile | head -1)" "$(latest_cycle nodejs lts) (newest LTS)"
 printf '%-12s %-28s %s\n' "postgresql" "$(grep -o 'postgres:[0-9]*' compose.yaml | head -1)" "$(latest_cycle postgresql) (keep compose.yaml, CI and infra/main.bicep on one major)"
 
+emulator=$(curl -s https://mcr.microsoft.com/v2/dts/dts-emulator/tags/list 2>/dev/null \
+  | python3 -c 'import json, sys; print(max((t for t in json.load(sys.stdin)["tags"] if t.count(".") == 2 and "-" not in t), key=lambda t: tuple(map(int, t[1:].split(".")))))' 2>/dev/null || echo "?")
+printf '%-12s %-28s %s\n' "dts" "$(grep -o 'dts-emulator:[^ ]*' compose.yaml | head -1)" "$emulator (keep compose.yaml and CI on one tag; run tests/test_durable.py)"
+
 step "GitHub Actions"
 grep -ho 'uses: [^ ]*' .github/workflows/*.yml | sort -u | while read -r _ action; do
   repo=${action%@*} pinned=${action#*@}

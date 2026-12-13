@@ -28,3 +28,6 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+  - package-ecosystem: docker-compose  # the DTS emulator and PostgreSQL in compose.yaml (CI's services: keep in step)
+    directory: /
+    schedule: { interval: weekly }
