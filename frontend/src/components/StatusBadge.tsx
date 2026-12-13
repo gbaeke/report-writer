@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleHelp, CircleSlash, Clock, LoaderCircle } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleHelp, CircleSlash, Clock, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const styles: Record<string, { label: string; className: string; icon: typeof Clock }> = {
@@ -6,6 +6,7 @@ const styles: Record<string, { label: string; className: string; icon: typeof Cl
   running: { label: 'Writing', className: 'text-writing bg-writing/10', icon: LoaderCircle },
   waiting: { label: 'Needs your answer', className: 'text-warn bg-warn/10', icon: CircleHelp },
   completed: { label: 'Completed', className: 'text-ok bg-ok/10', icon: CircleCheck },
+  problems: { label: 'Completed with problems', className: 'text-warn bg-warn/10', icon: TriangleAlert },
   failed: { label: 'Failed', className: 'text-danger bg-danger/10', icon: CircleAlert },
   cancelling: { label: 'Cancelling…', className: 'text-fg-muted bg-muted', icon: Clock },
   cancelled: { label: 'Cancelled', className: 'text-fg-muted bg-muted', icon: CircleSlash },
@@ -13,9 +14,19 @@ const styles: Record<string, { label: string; className: string; icon: typeof Cl
 
 export const TERMINAL = new Set(['completed', 'failed', 'cancelled'])
 
-/** `large` matches the header buttons (text-sm, same height), so badge and buttons share one text line. */
-export function StatusBadge({ status, large = false }: { status: string; large?: boolean }) {
-  const s = styles[status] ?? { label: status, className: 'text-fg-muted bg-muted', icon: Clock }
+/** `large` matches the header buttons (text-sm, same height), so badge and buttons share one text line.
+ * `problems`: what a completed run left undone; any turns "Completed" into "Completed with problems". */
+export function StatusBadge({
+  status,
+  problems = [],
+  large = false,
+}: {
+  status: string
+  problems?: string[]
+  large?: boolean
+}) {
+  const key = status === 'completed' && problems.length > 0 ? 'problems' : status
+  const s = styles[key] ?? { label: status, className: 'text-fg-muted bg-muted', icon: Clock }
   const Icon = s.icon
   return (
     <span

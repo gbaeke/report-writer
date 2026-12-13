@@ -266,10 +266,8 @@ def apply_state(session: Session, runner: Runner, run: Run, state: RunState) -> 
     if state.status == "missing":
         recover_missing(session, runner, run, state.error)
     elif state.status != "running":
-        if state.status == "completed" and not run.report:
-            add_event(session, run, "warning", "The agent finished without assembling the report")
-        if state.status == "completed" and run.report:
-            save_version(session, run)
+        if state.status == "completed":
+            record_completion(session, run)
         finish(session, run, state.status, state.error)
     elif run.status == "cancelling":
         return
@@ -286,6 +284,45 @@ def apply_state(session: Session, runner: Runner, run: Run, state: RunState) -> 
     elif not state.question_id and run.status != "running":
         run.status, run.question, run.question_id = "running", None, None
         add_event(session, run, "status", "Running")
+
+
+def record_completion(session: Session, run: Run) -> None:
+    """Before a completed round is finished: what it left undone, and its report as a version."""
+    run.problems = completion_problems(session, run)
+    for problem in run.problems:
+        add_event(session, run, "warning", problem)
+    if run.report:
+        save_version(session, run)
+
+
+def completion_problems(session: Session, run: Run) -> list[str]:
+    """What a round that completed left undone. The scheduler only knows the agent stopped, not whether it did
+    everything: no report, required sections missing, its own plan unfinished, comments without a reply."""
+    problems = []
+    if not run.report:
+        problems.append("The agent finished without assembling the report")
+    required = len(run.definition.get("sections") or [])
+    written = session.scalar(select(func.count()).where(RunSection.run_id == run.id)) or 0
+    if written < required:
+        problems.append(f"{required - written} of the {required} required sections were not written")
+    plan = session.scalar(
+        select(RunEvent.data)
+        .where(RunEvent.run_id == run.id, RunEvent.kind == "plan", RunEvent.at >= (run.submitted_at or run.created_at))
+        .order_by(RunEvent.id.desc())
+        .limit(1)
+    )
+    todos = plan.get("todos", []) if isinstance(plan, dict) else []
+    open_todos = [t for t in todos if isinstance(t, dict) and t.get("status") != "completed"]
+    if open_todos:
+        problems.append(f"{len(open_todos)} of the {len(todos)} steps in the agent's plan were not finished")
+    unanswered = session.scalar(
+        select(func.count()).where(
+            Comment.run_id == run.id, Comment.version == run.version - 1, Comment.status == "sent"
+        )
+    )
+    if unanswered:
+        problems.append(f"{unanswered} comment{'s' if unanswered != 1 else ''} got no reply")
+    return problems
 
 
 def recover_missing(session: Session, runner: Runner, run: Run, error: str | None) -> None:

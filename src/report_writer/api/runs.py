@@ -50,6 +50,7 @@ class RunSummary(BaseModel):
     updated_at: datetime
     finished_at: datetime | None
     queue_position: int | None = None  # waiting for a free slot: how many runs are ahead (0 = next)
+    problems: list[str]  # completed, but something was left undone: "Completed with problems"
 
 
 class EventOut(BaseModel):

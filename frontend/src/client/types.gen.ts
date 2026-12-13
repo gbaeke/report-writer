@@ -365,6 +365,10 @@ export type RunDetail = {
      * Queue Position
      */
     queue_position?: number | null;
+    /**
+     * Problems
+     */
+    problems: Array<string>;
     definition: DefinitionIn;
     /**
      * Note
@@ -480,6 +484,10 @@ export type RunSummary = {
      * Queue Position
      */
     queue_position?: number | null;
+    /**
+     * Problems
+     */
+    problems: Array<string>;
 };
 
 /**

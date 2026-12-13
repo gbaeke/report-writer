@@ -133,10 +133,13 @@ export function Runs() {
                           {run.status === 'failed' && run.error && (
                             <div className="mt-1 truncate text-xs text-danger">{run.error}</div>
                           )}
+                          {run.status === 'completed' && run.problems.length > 0 && (
+                            <div className="mt-1 truncate text-xs text-warn">{run.problems.join(' · ')}</div>
+                          )}
                         </div>
                       </div>
                       <div>
-                        <StatusBadge status={run.status} />
+                        <StatusBadge status={run.status} problems={run.problems} />
                       </div>
                       <time
                         className="col-span-2 text-xs text-fg-muted sm:text-sm md:col-span-1"

@@ -38,7 +38,8 @@ State on 2026-12-13. How a run survives failures, what we have seen work, and wh
   run shows "No progress for a while", and an admin can delete it. If the scheduler refuses to purge it, the app
   logs a warning and removes the run anyway.
 - **Section revised after the report was assembled**: the report is reassembled, so the download has the latest text.
-- **Agent finishes without assembling the report**: the run completes with a warning in the timeline.
+- **A round that completes with work left undone** (no report, a required section missing, its own plan unfinished,
+  a comment without a reply): the run shows "Completed with problems", with the reasons, in the list and on its page.
 - **No progress for 10 minutes** (`STALL_AFTER_SECONDS`): the run page shows a warning.
 - **Watchdog** (`MAX_RUN_MINUTES`, default 10, 0 = off): the background check stops a round that is still working
   after that long. It terminates the round's instance and marks the run failed, with the reason. Time waiting for
@@ -108,8 +109,9 @@ Not tested; from how the app is built and from earlier measurements.
 10. **Cancel doesn't stop the step in progress** (later steps are refused now, see "No steps for a stopped run"). Terminating the instance doesn't interrupt a model or tool call
     already running in a worker. It can still record events after "Cancelled"; if the run is deleted in between,
     it can leave checkpoint rows behind.
-11. **"Completed" without a full report.** If the agent stops early or skips a section, the run counts as completed
-    with only a warning in the timeline.
+11. **"Completed" without a full report.** Handled: when a round completes, the app checks what it left undone
+    (no report, required sections missing, the agent's own plan unfinished, comments without a reply). The run shows
+    "Completed with problems" in the list and on its page, with the reasons, and each one is in the timeline.
 
 ### Capacity
 
@@ -181,7 +183,7 @@ incident report takes about a minute.
 | 5 | Limit retries of one step: count attempts per step (in PostgreSQL, keyed by run and step), fail the run after N. | 1 | **Done** (`MAX_STEP_ATTEMPTS`, `runs.step_attempts`). |
 | 6 | Deadline for unanswered questions: remind, then answer with a default or cancel. | 4 | Deadline per definition. |
 | 7 | Timeouts on every tool. | 2 | **Done** (`TOOL_TIMEOUT_SECONDS`). |
-| 8 | Show "completed with problems" on the run and in the list when the report is incomplete. | 11 | |
+| 8 | Show "completed with problems" on the run and in the list when the report is incomplete. | 11 | **Done** (`runs.problems`, filled by `completion_problems`). |
 | 9 | Cap on concurrent runs: queue starts in the app and submit when there is room. | 12 | **Done** (admission). |
 | 10 | Deployment rule: drain runs before a deploy that changes tools or state, or version the graph name. | 8 | Document first; versioning when it bites. |
 | 11 | Idempotency key (run id + step) for any tool with an outside effect. | 9 | Before the first such tool. |

@@ -105,6 +105,8 @@ class Run(Base):
     pending_input: Mapped[str | None] = mapped_column(Text)  # the message to send when submitted; empty: the brief
     report_header: Mapped[str | None] = mapped_column(Text)  # title and summary, independent of section revisions
     report: Mapped[str | None] = mapped_column(Text)
+    # what a completed round left undone (runs.completion_problems): shown as "Completed with problems"
+    problems: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     crash_requested: Mapped[bool] = mapped_column(Boolean, default=False)  # demo mode: a worker exits on its next step
     # steps in progress, with how often each was started: a step a dying worker never finished counts up (agent.py)
     step_attempts: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))

@@ -89,7 +89,7 @@ export function RunPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <StatusBadge status={r.status} large />
+          <StatusBadge status={r.status} problems={r.problems} large />
           {active && r.queue_position == null && info.data?.demo_mode && me?.user.is_admin && (
             <button
               className="btn-ghost h-8"
@@ -129,6 +129,16 @@ export function RunPage() {
       {r.status === 'failed' && (
         <Banner tone="danger" icon={CircleAlert} title="The run failed">
           {r.error}
+        </Banner>
+      )}
+      {r.status === 'completed' && r.problems.length > 0 && (
+        <Banner tone="warn" icon={TriangleAlert} title="Completed with problems">
+          <ul className="list-disc pl-4">
+            {r.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+          Check the report before you use it, or add comments and update it.
         </Banner>
       )}
       {r.throttled && !r.stalled && (

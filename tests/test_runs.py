@@ -50,8 +50,10 @@ def test_status_follows_the_scheduler(client, runner, run):
     assert detail["status"] == "completed"
     assert detail["finished_at"] is not None
     # completed without a report: said, not hidden
-    assert [(e["kind"], e["message"]) for e in detail["events"][-2:]] == [
-        ("warning", "The agent finished without assembling the report"),
+    problems = ["The agent finished without assembling the report", "2 of the 2 required sections were not written"]
+    assert detail["problems"] == problems
+    assert [(e["kind"], e["message"]) for e in detail["events"][-3:]] == [
+        *[("warning", p) for p in problems],
         ("status", "Completed"),
     ]
 
@@ -197,6 +199,7 @@ def test_completion_reads_latest_report_and_revised_sections(client, runner, run
     ]
     assert datetime.fromisoformat(detail["sections"][0]["updated_at"]) > original
     assert all(e["kind"] != "warning" for e in detail["events"])
+    assert detail["problems"] == []
 
 
 @pytest.mark.parametrize("outcome", ["cancelled", "completed", "failed"])
@@ -390,7 +393,10 @@ def test_review_round_trip(client, runner, run, session_factory):
     assert progress.reply_comment(rid, first["id"], "Added: +18% quarter on quarter.")
     progress.save_section(rid, 1, "Market", "Charging grew 18% in Flanders.")
     runner.states[f"{rid}-r2"] = RunState("completed")
-    assert client.get(path).json()["status"] == "completed"
+    done = client.get(path).json()
+    assert done["status"] == "completed"
+    # the chart comment got no reply (and the definition's second section was never written)
+    assert done["problems"] == ["1 of the 2 required sections were not written", "1 comment got no reply"]
     assert [v["version"] for v in client.get(f"{path}/versions").json()] == [1, 2]
     assert "grew fast" in client.get(f"{path}/versions/1").json()["report"]
     assert "grew 18%" in client.get(f"{path}/versions/2").json()["report"]
@@ -657,3 +663,24 @@ def test_a_comment_on_a_whole_section(client, runner, run, session_factory):
     assert client.post(f"{path}/comments", json=body).status_code == 201
     client.post(f"{path}/revise")
     assert 'section 2 "Customers", as a whole: Make this section shorter.' in runner.started[f"{rid}-r2"]
+
+
+def test_a_round_that_left_work_undone_completes_with_problems(client, runner, run, session_factory):
+    """The scheduler only knows the agent stopped. A required section missing and the agent's own plan unfinished
+    show up on the run and in the list, not only in the timeline."""
+    rid = run["id"]
+    progress = Progress(session_factory)
+    progress.save_section(rid, 1, "Market size", "About 60,000 points.")
+    progress.save_report(rid, "EV charging", "- Growing")
+    todos = [{"content": "Market size", "status": "completed"}, {"content": "Risks", "status": "in_progress"}]
+    progress.event(rid, "plan", "Plan updated: 1 of 2 done", {"todos": todos})
+
+    runner.states[rid] = RunState("completed")
+    detail = client.get(f"/api/runs/{rid}").json()
+
+    assert detail["status"] == "completed"
+    assert detail["problems"] == [
+        "1 of the 2 required sections were not written",
+        "1 of the 2 steps in the agent's plan were not finished",
+    ]
+    assert client.get("/api/runs").json()[0]["problems"] == detail["problems"]
