@@ -2,13 +2,48 @@
 
 How things actually work under the hood, where that isn't what you'd guess from the UI.
 
+## Who does what: DTS, the integration, PostgreSQL
+
+Three pieces, easy to mix up:
+
+| Piece | What it is | What it does here |
+|---|---|---|
+| **Durable Task Scheduler (DTS)** | Azure's managed workflow service (locally: the emulator). We talk to it with the `durabletask` SDK. | Hands each step to a worker, gives a step whose worker died to another one, retries failed steps, holds a run that waits for an answer, shows it all in its dashboard. |
+| **`langchain-azure-compute`** (`langchain_azure_compute.graph`, **public preview**) | The integration between LangGraph and DTS. **We use it**: `attach_durability`, `Limits` and its run client, in `durable.py`. | Turns the agent into DTS work: every model call and tool call becomes a DTS activity, and its orchestrator decides what runs next. Starting, resuming (`attach_run(...).resume`) and following a run all go through it. |
+| **PostgreSQL** | Our database. | Everything that lasts: the agent's state (LangGraph `PostgresSaver` checkpoints), its files (`PostgresStore`), and the app's own tables (runs, timeline, sections, reports, versions, comments). |
+
+What we **don't** use is the integration's *default* storage: in-memory checkpoints carried inside DTS messages.
+That loses deep agents' history when a run moves to another worker and runs into the 4 MB message limit, so we
+always pass our `PostgresSaver` to `attach_durability`. The integration then only schedules work; the state is ours.
+
+So:
+
+- **DTS is only needed while a round is in flight**, and that includes a run waiting for an answer, which can last
+  days. Once a round is completed, failed or cancelled, nothing reads its orchestration again: status, report, error
+  and history are in PostgreSQL. A revision is a *new* orchestration on the same conversation (the checkpoints).
+  If DTS forgets old orchestrations (the local emulator keeps them in memory only; recreating its container wipes
+  them), every report still opens, downloads and can be revised (`tests/test_durable.py` checks this). Only the
+  dashboard's history is gone. Lost while a run is still working or waiting: that run.
+- **The checkpoints are what must stay**: they are the conversation a revision continues.
+- **The rough edges come from the integration, not from DTS** (seen 2026-12-13): the client (the API) fixes the
+  limits into each run at its start, so the API needs `MAX_STEP_ATTEMPTS` and `MAX_RUN_STEPS` too, not only the
+  workers; a step whose worker dies is re-delivered without being counted (we count it ourselves,
+  `runs.step_attempts`); the real error of a failed run is only in the failure details fetched with the payloads; and
+  it holds back `deepagents` and `langgraph` (`.github/dependabot.yml`). Pin it and run `tests/test_durable.py` on
+  every upgrade.
+- **Could we do without DTS?** Yes, in principle: the state is already in PostgreSQL, and LangGraph resumes a thread
+  from its last checkpoint by itself. A work queue in PostgreSQL (leases, `FOR UPDATE SKIP LOCKED`, a heartbeat, and
+  fencing against a stalled worker that wakes up after its lease ran out) could replace it. We keep DTS for being
+  managed and proven at scale, and for its dashboard; because the state is ours, swapping the work distribution
+  later loses no runs or reports.
+
 ## Identity and state
 
 - **One id for everything.** A run's id (`run-…`) is also the Durable Task instance id, the LangGraph thread id and
   the namespace of its files. One id finds a run in the app, the DTS dashboard, the checkpoints and the store.
 - **The app's `runs` table is a projection.** The scheduler is the truth for status. The API copies its status in:
   a background sweep every 3 seconds, plus an immediate check when a run is opened. The list only reads PostgreSQL.
-- **The agent's state is in PostgreSQL, not in DTS.** The integration gets the `PostgresSaver`, so scheduler
+- **The agent's state is in PostgreSQL, not in DTS** (see above). The integration gets the `PostgresSaver`, so scheduler
   payloads stay small. deepagents stores `messages` as deltas, so the latest checkpoint row doesn't contain the
   conversation: read it through the graph (`graph.get_state(...)`), not from `channel_values`.
 - **The timeline bypasses the scheduler.** Workers write events, sections and the report straight into the app's
