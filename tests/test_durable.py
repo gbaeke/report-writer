@@ -230,6 +230,11 @@ def test_a_revision_continues_the_same_conversation(settings, session_factory):
         runner.start(run_id, "Write version 1.")
         assert wait_for(lambda: runner.state(run_id), lambda st: st.status != "running").status == "completed"
 
+        # the scheduler may have forgotten the first round (the emulator keeps it in memory only): a revision needs
+        # just the conversation in PostgreSQL
+        sdk.purge_orchestration(run_id)
+        assert runner.state(run_id).status == "missing"
+
         second = f"{run_id}-r2"
         runner.start(second, "Comment on section 1: make it better.", thread_id=run_id)
         state = wait_for(lambda: runner.state(second, run_id), lambda st: st.status != "running")
@@ -249,7 +254,7 @@ def test_a_revision_continues_the_same_conversation(settings, session_factory):
                 s.scalar(select(RunSection.markdown).where(RunSection.run_id == run_id)) == "Revised after the comment."
             )
 
-        runner.delete(run_id, [run_id, second])
+        runner.delete(run_id, [second])
         assert runner.state(second).status == "missing"
     finally:
         worker.stop()
