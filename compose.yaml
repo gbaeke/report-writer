@@ -42,7 +42,7 @@ services:
   # It keeps its state in memory: removing the container forgets every run (the database keeps the app's view).
   dts:
     # pinned: latest changes without a new tag. Keep CI on the same tag; scripts/versions.sh shows newer ones
-    image: mcr.microsoft.com/dts/dts-emulator:v0.0.9
+    image: mcr.microsoft.com/dts/dts-emulator:v0.0.10
     environment:
       DTS_TASK_HUB_NAMES: report-writer,report-writer-test  # the second one for tests/test_durable.py
     ports: ["127.0.0.1:54632:8080", "127.0.0.1:54633:8082"]
