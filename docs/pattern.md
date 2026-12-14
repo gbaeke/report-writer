@@ -66,6 +66,10 @@ The workers are stateless: everything a worker knows comes from these three plac
 
 ## Architecture decisions
 
+The examples follow one imaginary application: a **proposal writer**. A sales rep uploads a customer's tender
+document (the RFP); the agent reads it, researches, asks the rep questions, writes the proposal in sections, and
+mails a draft to the customer once the rep approves.
+
 ### AD-1: The agent's state lives in your database, never in the scheduler's messages
 
 - **Decision.** Give the agent framework a database checkpointer (e.g. LangGraph's `PostgresSaver`). The scheduler
@@ -83,6 +87,11 @@ The workers are stateless: everything a worker knows comes from these three plac
   Vercel Workflow, Cloudflare, Microsoft Agent Framework) and publish hard caps with "prune your history" advice:
   that suits short runs, not conversations that are revised weeks later. DBOS's LangGraph example, LangSmith's Agent
   Server and Google ADK's long-running sessions keep it in a database, like this pattern.
+- **Example.** By step 30 of a proposal run the conversation is 300 KB, with excerpts of the RFP. Carried in
+  scheduler messages, every step would ship it back and forth, and a big tender would hit the 4 MB gRPC limit. With a
+  checkpointer, the scheduler's message for step 31 is little more than `{"thread_id": "7f3a…"}`; the worker loads the
+  conversation from the checkpoint table. Three weeks later the rep asks for a revision: the scheduler forgot the run
+  long ago, and the conversation is still there.
 
 ### AD-2: Use a durable scheduler for the work, or a queue in your database, deliberately
 
@@ -98,6 +107,10 @@ The workers are stateless: everything a worker knows comes from these three plac
   you must get fencing right: a worker that stalls past its lease and wakes up after another one took over must not
   keep writing (a lease token checked before every step and write).
 - **Either way.** Because of AD-1, you can switch later without losing runs.
+- **Example of fencing, with your own queue.** A worker claims a job and gets lease token 7. It stalls in a
+  90-second pause; its lease expires, and a second worker claims the job with token 8. When the first worker wakes up,
+  its next write (`UPDATE … WHERE run_id = :id AND token = 7`) changes no row, and it drops the job instead of
+  writing a second, conflicting section.
 
 ### AD-3: Every model call and every tool call is its own durable step
 
@@ -110,6 +123,11 @@ The workers are stateless: everything a worker knows comes from these three plac
   history: each model call and each tool call must be its own activity. Know the checkpointer's durability mode
   (LangGraph's default `async` may lose the last checkpoint in a crash; `sync` writes before the next step) or what
   the integration does instead.
+- **Example.** Step 12 is a model call that asks for two tools: `search("competitor pricing")` (step 13) and
+  `read_file("/sources/rfp.md", offset=200)` (step 14); step 15 is the next model call. The worker running step 14
+  dies. Another worker reruns step 14 only: the model's answer from step 12 and the search result from step 13 are
+  kept. Had the whole agent loop been one step, the crash would redo all 14, pay for every model call again, and
+  perhaps produce a different proposal.
 
 ### AD-4: Steps run at least once, so every tool is safe to run twice
 
@@ -127,6 +145,15 @@ The workers are stateless: everything a worker knows comes from these three plac
 - **Consequences.** Timeline events may appear twice; key them by step and attempt (AD-7) and show a re-run as
   "retried" rather than an unexplained duplicate. Effects that can't be undone (a sent mail) deserve an approval
   question first (AD-6).
+- **Examples.**
+  - `write_section(run, 3, text)` is an `INSERT … ON CONFLICT (run_id, number) DO UPDATE`: run twice, there is still
+    one section 3.
+  - `mail_draft_to_customer` passes the provider the idempotency key `7f3a…:call_abc123` (run id + tool call id). The
+    worker dies after the provider accepted the mail but before the step was recorded; the rerun sends the same key,
+    and the provider doesn't send it again.
+  - Wrong: `if not already_mailed(run): send(); mark_mailed(run)`. An attempt that timed out but is still running
+    and its retry both see "not mailed": the customer gets two mails.
+  - Wrong: a key made with `uuid4()` inside the tool. Each attempt makes a new one, so nothing is deduplicated.
 
 ### AD-5: No sub-agents hidden inside a tool call
 
@@ -139,6 +166,10 @@ The workers are stateless: everything a worker knows comes from these three plac
   parent's tool starts or finds the child and then waits for it durably (as for a question, AD-6); the child's result
   resumes the parent. This is what engines offer as child workflows or invoked functions; with a framework whose
   sub-agents keep no state of their own in the checkpoint, the ban is the only safe rule.
+- **Example.** A `research_competitors` tool runs a sub-agent that does 25 searches and 10 model calls, taking 20
+  minutes. A crash at search 24 starts all 25 again, and meanwhile the timeline shows one line: "research
+  competitors…". As a durable child run (`7f3a…:call_x`), each search is its own step with its own timeline line; a
+  crash costs one search, and the parent resumes with the child's summary.
 
 ### AD-6: Questions to the user are durable interrupts
 
@@ -154,6 +185,14 @@ The workers are stateless: everything a worker knows comes from these three plac
 - **Consequences.** The asking tool runs again from the top on resume: nothing before the interrupt may have side
   effects. Something must fire the deadline: the app's background sweep, or a durable timer raced against the
   answer.
+- **Examples.**
+  - "Which price list applies: 2026 or 2027?" Deadline three working days, a reminder mail after one. No answer:
+    resume with "assumed the 2026 price list", and flag that in the proposal.
+  - "May I mail the draft to the customer?" No answer: never "yes". The run stops with "The approval to send the
+    draft expired"; the draft is kept.
+  - Wrong: an `ask_user` tool that mails the rep "you have a question" and then calls `interrupt()`. The tool runs
+    again from the top when the answer arrives, so the rep gets the mail twice. Let the API send the notification
+    when it saves the question.
 
 ### AD-7: The UI reads a projection, not the execution
 
@@ -178,6 +217,15 @@ The workers are stateless: everything a worker knows comes from these three plac
   runs people leave and come back to: Microsoft calls streamed chunks provisional, Cloudflare's progress "may repeat
   on retry", LangSmith's resumable streams expire after 120 s, and the MCP tasks spec says not to rely on
   notifications and to keep polling.
+- **Examples.**
+  - At 22:00 the rep opens the run on a phone. The API reads only the database: the plan, the timeline ("step 14:
+    read the RFP, pages 4–6, worker-2", "step 14: retried on worker-1"), and the three sections written so far. No
+    worker is involved; a deploy in progress changes nothing on the page.
+  - Thirty browser tabs are open on twelve running runs. One sweep every few seconds asks the scheduler about the
+    twelve runs, instead of thirty tabs each asking about everything.
+  - The overtaken result: the sweep reads "waiting for input" at 10:00:01; the rep answers at 10:00:02; the sweep
+    writes its result at 10:00:03. Without the check, the question reappears on the page. With the row lock and the
+    check, the sweep sees the answer is newer than its reading and discards it.
 
 ### AD-8: Admission control in the app, before the scheduler
 
@@ -190,6 +238,9 @@ The workers are stateless: everything a worker knows comes from these three plac
   between): resubmit it under the same id after a grace period, only if no worker ever worked on it.
 - **Concurrency, not request rate.** One agent run fans out into many model calls, so limit concurrent runs, not
   requests per minute. The stronger form estimates a run's tokens, reserves them, and settles against actual usage.
+- **Example.** Limits: 10 runs in total, 3 per user. On Monday at 9:00 the sales team starts 25 proposals: 10 run,
+  15 are queued. One rep started 8 of them: 3 run, and the other 5 wait behind the other reps' runs. When a run asks
+  a question, its slot goes to the next queued run; when the answer comes, that run goes before any new one.
 
 ### AD-9: Every run is bounded, and every stop has a reason
 
@@ -215,6 +266,22 @@ the scheduler's step attempts.
 Store the reason on the run. "The run failed" is never enough: surface the innermost error, not the scheduler's
 wrapper around it.
 
+**Examples.**
+
+- *Retries that multiply.* The model client retries 10 times, and the scheduler gives each step 3 attempts: one model
+  call can become 33 requests while the model is down. Keep the client's retries for 429s and transport errors, and
+  let a step attempt cover the rest; the worst case is then written down, not discovered.
+- *A step that crashes every worker.* A malformed PDF makes the parser crash the process. Worker 1 dies, the
+  scheduler hands the step to worker 2, which dies too, and so on: the scheduler counts no failures, because nothing
+  failed. With start counting, the fourth start is refused, and the run stops with "Needs attention: reading
+  rfp.pdf crashed the worker 3 times". The other runs keep their workers.
+- *A step limit.* The largest real proposal took 110 steps; the limit is 300. A run that keeps rewriting the same
+  section stops at 300 with "Stopped: this round took 300 steps without finishing. The agent may be looping."
+- *A token budget.* An agent rereads the whole RFP every few steps: 50 steps, well inside the step limit, but 4
+  million tokens. A budget of 1 million stops it with "Stopped: this run used its budget of 1,000,000 tokens".
+- *A message, not an error code.* "The run failed" tells the rep nothing; "The model is unreachable (connection
+  refused) after 3 attempts" tells them to try again later.
+
 **Not every stop is a failure.** A run stopped by a poison step or an outage that outlasted its retries can often
 continue once the cause is fixed. Give it a state of its own ("needs attention" rather than "failed") and an operator
 action **retry from the last checkpoint**, which resets the attempt count and resumes the conversation where it was
@@ -223,6 +290,8 @@ rerun it from the failed step, for the same reason.
 
 **A deploy is not a crash.** On shutdown, let a worker finish its current step (or hand it back) before it exits, and
 don't count a step that was drained as a crashed attempt: otherwise rolling deploys use up the attempts of long runs.
+For example, three deploys on one afternoon each stop the worker running a long proposal's step 40: if each counts as
+a crash, the third deploy stops the run, although nothing was wrong with it.
 
 ### AD-10: Check "stopped" before every step
 
@@ -232,6 +301,10 @@ don't count a step that was drained as a crashed attempt: otherwise rolling depl
   then a cut-off step can be handed out again. Without the check it spends a model call and writes to a stopped run.
 - **Record the intent at once.** A cancel is terminal from the user's point of view the moment it is accepted: a
   cancelled run stays cancelled even if a step that was already running completes.
+- **Example.** The rep cancels at 10:00 while step 20, a model call, is running. The app marks the run cancelled at
+  once and asks the scheduler to terminate it. Step 20 finishes at 10:00:20, and the scheduler hands out step 21
+  before the terminate lands. The worker checks, sees "cancelled", and refuses the step: no model call is paid for,
+  nothing is written, and the page showed "cancelled" all along.
 
 ### AD-11: Large material stays out of state and messages
 
@@ -243,6 +316,10 @@ don't count a step that was drained as a crashed attempt: otherwise rolling depl
 - **Storage size is not context size.** Files keep the stored state small, but the conversation still grows toward the
   model's context window with every round. Decide how it is compacted or summarised, at the latest when a new round
   starts.
+- **Example.** The 200-page RFP is converted to Markdown on upload and stored as `/sources/rfp.md` in the run's file
+  space. The agent calls `read_file("/sources/rfp.md", offset=400, limit=200)` and gets 10 KB back; it writes what
+  it learned to `/notes/requirements.md`. Wrong: a `get_rfp()` tool that returns the whole document, sending 1 MB
+  through the scheduler and into every checkpoint after it.
 
 ### AD-12: One id for everything
 
@@ -252,6 +329,10 @@ don't count a step that was drained as a crashed attempt: otherwise rolling depl
   resubmission idempotent.
 - **Tracing.** Use the same id as the conversation id in traces (OpenTelemetry's GenAI conventions:
   `gen_ai.conversation.id`), and the graph's version as `gen_ai.agent.version`.
+- **Example.** A rep reports "my proposal is stuck" and sends the link `/runs/7f3a…`. With that one id the operator
+  finds the run's row in the app, its instance in the scheduler's dashboard, its checkpoints (thread `7f3a…`), its
+  files (namespace `7f3a…`) and its traces. Resubmitting `7f3a…` after the API died finds the existing instance
+  instead of starting a second run.
 
 ### AD-13: Continuations are new rounds on the same conversation; finished rounds are disposable
 
@@ -262,6 +343,10 @@ don't count a step that was drained as a crashed attempt: otherwise rolling depl
 - **Consequences.** Purge finished instances (a retention policy on the scheduler, or a cleanup job); keep the
   checkpoints, since they are the conversation. Deleting a run purges every round's instance and its checkpoints, and
   tolerates instances the scheduler already forgot.
+- **Example.** The proposal finished on Monday as instance `7f3a…:1`. On Friday the rep asks "shorten section 2 and
+  add a pricing table": the app starts instance `7f3a…:2` on thread `7f3a…`, with that request as the agent's next
+  message, and the agent remembers the RFP, the answers and its own notes. A week later instance `:1` is purged from
+  the scheduler; nothing on the page changes.
 
 ### AD-14: "Completed" is checked, not assumed
 
@@ -269,6 +354,10 @@ don't count a step that was drained as a crashed attempt: otherwise rolling depl
   required parts are there, the agent's own plan is finished, every question it was given got an answer. Anything
   missing becomes a stored list of problems: the run shows "Completed with problems", with the reasons.
 - **Why.** The scheduler only knows the agent stopped. Agents stop early, skip parts, or forget a request (R10).
+- **Example.** The proposal template requires 6 sections. The agent writes 5 and replies "The proposal is ready!";
+  its plan still lists "add the pricing table", and the rep's comment on section 2 got no reply. The run shows
+  "Completed with problems": 1 of the 6 required sections was not written, 1 planned task is unfinished, 1 comment
+  got no reply.
 
 ### AD-15: Changing the agent while runs are in flight is a versioning problem
 
@@ -289,6 +378,15 @@ don't count a step that was drained as a crashed attempt: otherwise rolling depl
   a clear "no longer available", or summarise old rounds before continuing them.
 - **Round boundaries are the natural upgrade point** (AD-13): finish a round on the code it started with; start the
   next one on the new code.
+- **Examples.**
+  - A deploy renames the tool `search` to `web_search` while four runs wait for an answer. Their checkpoints hold
+    model replies that call `search`; when they resume, the new graph has no such tool. Keep `search` as an alias
+    that calls `web_search`, or deploy the change as a new graph version.
+  - The state key `draft` becomes `sections`. Deploy 1 reads `sections`, falling back to `draft`; deploy 2 writes
+    both; deploy 3, once no thread still has only `draft`, drops it.
+  - The tool `mail_draft_to_customer` is removed. A revision of a proposal from last spring continues a
+    conversation that used it; the tool stays registered and answers "This tool is no longer available", so the
+    model doesn't assume the mail went out.
 
 ## Do's and don'ts
 
