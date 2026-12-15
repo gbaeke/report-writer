@@ -319,7 +319,9 @@ function Timeline({ events }: { events: EventOut[] }) {
         {rows.reverse().map(({ e, handover }) => (
           <li key={e.id}>
             {handover && (
-              <div className="my-1 rounded bg-accent-soft px-2 py-0.5 text-xs text-accent">Continued on {e.worker}</div>
+              <div className="my-1 rounded bg-accent-soft px-2 py-0.5 text-xs text-accent">
+                Continued on {shortWorker(e.worker)}
+              </div>
             )}
             <div className="flex gap-2 text-xs">
               <span className="shrink-0 text-fg-muted tabular-nums">{timeOfDay(e.at)}</span>
@@ -328,7 +330,9 @@ function Timeline({ events }: { events: EventOut[] }) {
                 {e.kind === 'answer' && 'Your answer: '}
                 {e.message}
               </span>
-              <span className="shrink-0 text-fg-muted">{e.worker}</span>
+              <span className="max-w-32 shrink-0 truncate text-fg-muted" title={e.worker}>
+                {shortWorker(e.worker)}
+              </span>
             </div>
           </li>
         ))}
@@ -422,9 +426,16 @@ function Report({ run }: { run: RunDetail }) {
           <ReportMarkdown runId={run.id} live={live}>
             {s.markdown}
           </ReportMarkdown>
-          <p className="text-xs text-fg-muted">Saved by {s.worker}</p>
+          <p className="text-xs text-fg-muted">Saved by {shortWorker(s.worker)}</p>
         </article>
       ))}
     </section>
   )
+}
+
+/** On Azure a worker is named after its Container Apps replica (<app>--<revision>-<hash>-<id>:<pid>), too long for the
+ * timeline: only the last part tells two replicas apart. */
+function shortWorker(name: string): string {
+  const id = /--.+-([a-z0-9]+):\d+$/.exec(name)?.[1]
+  return id ? `worker ${id}` : name
 }
