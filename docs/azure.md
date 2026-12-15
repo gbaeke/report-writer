@@ -127,7 +127,7 @@ those in the logs. Never print account details from a script that runs in a work
 ## Setting up an environment
 
 Run once per environment, signed in with `az login` as someone with Owner on the subscription, and with `gh` signed
-in to the repository. dev is set up; for prod, run the same four steps with `prod`.
+in to the repository. The same four steps, in this order, recreate an environment that was deleted.
 
 ```bash
 scripts/azure-bootstrap.sh prod   # resource group, deploy identity + federated credential, GitHub environment and its ids
@@ -137,8 +137,10 @@ scripts/azure-app.sh prod         # build and deploy the app (or run the Deploy 
 ```
 
 From then on, pushes to `main` keep both environments up to date. The scripts are safe to run again.
-`scripts/azure-down.sh <env>` removes an environment: its resource group with all its data, and its app registration.
-It asks you to type the resource group's name first.
+
+`scripts/azure-down.sh <env>` deletes an environment: its resource group with all its data, and its app registration.
+It asks you to type the resource group's name first. What to do after that, and why the workflows alone can't bring
+it back: README.md, "Deleting and recreating an environment".
 
 ## Operating it
 

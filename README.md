@@ -127,6 +127,32 @@ two workers; PostgreSQL Flexible Server, Durable Task Scheduler and Azure OpenAI
 with the managed identity, so no keys, passwords or client secrets exist. How it fits together, how to set up an
 environment, and how to operate it: [docs/azure.md](docs/azure.md).
 
+### Deleting and recreating an environment
+
+**Running the actions again is not enough.** The identity GitHub signs in to Azure with lives in the environment's
+resource group and is deleted with it, and the app's sign-in must trust the new environment's identity. Delete with
+the script, not in the portal (the portal leaves names reserved that can block the rebuild):
+
+```bash
+scripts/azure-down.sh dev                    # deletes everything, all reports included; can take over half an hour
+gh variable set DEPLOY_PROD --body false     # after deleting prod only: the workflows then skip it
+```
+
+Recreate it with these four steps, in this order, per environment (`dev` or `prod`):
+
+| Step | From your machine | Or in GitHub |
+|---|---|---|
+| 1. Resource group, GitHub's access | `scripts/azure-bootstrap.sh dev` | no |
+| 2. Infrastructure | `scripts/azure-infra.sh dev` | *Deploy infrastructure* |
+| 3. User sign-in | `scripts/azure-entra.sh dev` | no |
+| 4. App | `scripts/azure-app.sh dev` | *Deploy app* |
+
+- **Never do step 4 before step 3**: a new environment would be online without sign-in, open to anyone with the URL.
+- The workflows deploy dev first, so prod can't be recreated through GitHub while dev doesn't exist.
+- The scripts ask for no approval, not even for prod.
+- The reports are gone and the web address is new. Until the environment is back, pushes that change the app or the
+  infrastructure show a failed deploy: harmless.
+
 ## Before production
 
 Not done yet, on purpose (local demo first):
