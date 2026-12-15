@@ -85,6 +85,9 @@ def setup_logging(json_logs: bool) -> None:
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
     logging.getLogger("uvicorn.access").disabled = True  # RequestContext logs requests, with their id
     logging.getLogger("alembic.runtime.plugins").setLevel(logging.WARNING)
+    # on Azure every token request logs several INFO lines (and the HTTP pipeline every request): warnings only
+    logging.getLogger("azure").setLevel(logging.WARNING)
+    logging.getLogger("weasyprint").setLevel(logging.WARNING)  # a line per PDF rendering step
 
 
 def _add_request_id(record: logging.LogRecord) -> bool:

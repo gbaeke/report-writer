@@ -95,10 +95,15 @@ def make_model(settings: Settings, throttle: ThrottleReporter | None = None) -> 
     if throttle:
         clients["http_client"] = httpx.Client(event_hooks={"response": [throttle]})
         clients["http_async_client"] = httpx.AsyncClient(event_hooks={"response": [throttle.async_hook]})
+    api_key: Any = settings.model_api_key
+    if settings.model_entra_auth:  # Azure: a token for the managed identity, refreshed before it expires
+        from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+
+        api_key = get_bearer_token_provider(DefaultAzureCredential(), "https://cognitiveservices.azure.com/.default")
     return ChatOpenAI(
         model=settings.model_name,
         base_url=settings.model_base_url,
-        api_key=settings.model_api_key,
+        api_key=api_key,
         timeout=settings.model_timeout_seconds,
         max_retries=settings.model_max_retries,
         use_responses_api=True,

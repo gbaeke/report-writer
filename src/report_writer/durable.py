@@ -7,6 +7,8 @@ and can outgrow the scheduler's 4 MB message limit.
 """
 
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -21,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from . import files
 from .config import Settings
+from .db import entra_password
 
 GRAPH_NAME = "report_writer"  # keep it stable: runs in flight are registered under it
 CHECKPOINT_SETUP_LOCK = 0x636B70  # one PostgresSaver.setup() at a time when several workers start together
@@ -67,38 +70,49 @@ def dts_options(settings: Settings) -> dict[str, Any]:
     return sdk_options(settings.dts_endpoint, taskhub=settings.dts_taskhub, token_credential=credential)
 
 
-def checkpoint_pool(settings: Settings) -> ConnectionPool[Connection[DictRow]]:
-    """psycopg pool for the checkpointer, separate from SQLAlchemy's engine."""
+def checkpoint_pool(
+    settings: Settings, password: Callable[[], str] | None = None
+) -> ConnectionPool[Connection[DictRow]]:
+    """psycopg pool for the checkpointer, separate from SQLAlchemy's engine. On Azure each new connection gets a
+    fresh Entra token as its password (DATABASE_ENTRA_AUTH), like the engine's."""
+    kwargs: dict[str, Any] = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
+    password = (password or entra_password()) if settings.database_entra_auth else None
     return ConnectionPool[Connection[DictRow]](
         settings.database_url,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        kwargs=(lambda: {**kwargs, "password": password()}) if password else kwargs,
         max_size=20,  # one per worker thread (durabletask's default pool), so steps never wait for a connection
         check=ConnectionPool.check_connection,  # pyright: ignore[reportArgumentType]  (typed for tuple rows)
         open=True,
     )
 
 
+def _setup_once(pool: ConnectionPool[Connection[DictRow]], setup: Callable[[], None]) -> None:
+    """Run a LangGraph setup() in one process at a time (the API and the workers start together).
+
+    Wait by polling pg_try_advisory_lock, never with a blocking pg_advisory_lock: the checkpointer's setup creates its
+    indexes CONCURRENTLY, which waits for every statement already running to end. A process blocked inside
+    pg_advisory_lock is such a statement, and it waits for the lock that the setup holds: on a new database the two
+    wait for each other forever (it happened on the first Azure deploy). A short try per second never blocks it."""
+    with pool.connection() as lock:
+        while not lock.execute("SELECT pg_try_advisory_lock(%s) AS ok", (CHECKPOINT_SETUP_LOCK,)).fetchone()["ok"]:  # pyright: ignore[reportOptionalSubscript]
+            time.sleep(1)
+        try:
+            setup()
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(%s)", (CHECKPOINT_SETUP_LOCK,))
+
+
 def make_store(pool: ConnectionPool[Connection[DictRow]]) -> PostgresStore:
     """LangGraph's PostgresStore for the agents' file spaces (files.py). It creates its own store* tables."""
     store = PostgresStore(pool)  # pyright: ignore[reportArgumentType]
-    with pool.connection() as lock:
-        lock.execute("SELECT pg_advisory_lock(%s)", (CHECKPOINT_SETUP_LOCK,))
-        try:
-            store.setup()
-        finally:
-            lock.execute("SELECT pg_advisory_unlock(%s)", (CHECKPOINT_SETUP_LOCK,))
+    _setup_once(pool, store.setup)
     return store
 
 
 def make_checkpointer(pool: ConnectionPool[Connection[DictRow]]) -> PostgresSaver:
     """PostgresSaver on the app's database; it creates and migrates its own checkpoint* tables."""
     saver = PostgresSaver(pool)  # pyright: ignore[reportArgumentType]
-    with pool.connection() as lock:
-        lock.execute("SELECT pg_advisory_lock(%s)", (CHECKPOINT_SETUP_LOCK,))
-        try:
-            saver.setup()
-        finally:
-            lock.execute("SELECT pg_advisory_unlock(%s)", (CHECKPOINT_SETUP_LOCK,))
+    _setup_once(pool, saver.setup)
     return saver
 
 

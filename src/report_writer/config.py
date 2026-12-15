@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     port: int = 8306  # local default, derived from the app's name; the container uses 8000
     log_json: bool = False  # JSON log lines (the deploy sets it)
     database_url: str = "postgresql://report_writer:report_writer@localhost:54631/report_writer"
+    # Azure: sign in to PostgreSQL with an Entra token for the managed identity (AZURE_CLIENT_ID) instead of a
+    # password; DATABASE_URL then names the identity as its user and holds no password
+    database_entra_auth: bool = False
 
     # Durable Task Scheduler: the local emulator (compose service `dts`), or https://<scheduler>.durabletask.io on
     # Azure, where the managed identity signs in (DefaultAzureCredential)
@@ -24,6 +27,8 @@ class Settings(BaseSettings):
     model_base_url: str = "http://localhost:4000/v1"
     model_name: str = "azure-gpt-6-luna"
     model_api_key: SecretStr = SecretStr("not-needed")
+    # Azure: an Entra token for the managed identity instead of MODEL_API_KEY (role Cognitive Services OpenAI User)
+    model_entra_auth: bool = False
     model_timeout_seconds: float = 120
     # retries of a model call on 429, 5xx, timeouts and connection errors, with backoff (honours Retry-After)
     model_max_retries: int = 10  # without Retry-After the backoff caps at 8 s: 10 retries cover about a minute
@@ -52,6 +57,9 @@ class Settings(BaseSettings):
     entra_tenant_id: str = ""
     entra_client_id: str = ""
     entra_client_secret: SecretStr = SecretStr("")
+    # Azure: no client secret; the managed identity (AZURE_CLIENT_ID) proves the app's identity to Entra instead,
+    # through a federated credential on the app registration (scripts/azure-entra.sh)
+    entra_managed_identity: bool = False
     session_secret: SecretStr = SecretStr("")  # encrypts the session cookie; changing it signs everyone out
     session_hours: int = 8  # absolute session lifetime: then Entra is asked again (silently while signed in there)
     admin_role: str = "Reports.Admin"  # the app role that sees every run and edits definitions
@@ -68,7 +76,7 @@ class Settings(BaseSettings):
                 name
                 for name, value in [
                     ("ENTRA_TENANT_ID", self.entra_tenant_id),
-                    ("ENTRA_CLIENT_SECRET", self.entra_client_secret.get_secret_value()),
+                    ("ENTRA_CLIENT_SECRET", self.entra_client_secret.get_secret_value() or self.entra_managed_identity),
                     ("SESSION_SECRET", self.session_secret.get_secret_value()),
                 ]
                 if not value

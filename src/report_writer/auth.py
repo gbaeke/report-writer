@@ -66,6 +66,16 @@ class MsalEntra:
         self.authority = f"https://login.microsoftonline.com/{settings.entra_tenant_id}"
         self.http_cache: dict[Any, Any] = {}  # Entra's metadata, shared by every sign-in
 
+    def _credential(self) -> Any:
+        """The client secret, or on Azure a token of the managed identity, which the app registration trusts through a
+        federated credential: then no secret exists. MSAL calls the assertion for each token request."""
+        if not self.settings.entra_managed_identity:
+            return self.settings.entra_client_secret.get_secret_value()
+        from azure.identity import DefaultAzureCredential
+
+        credential = DefaultAzureCredential()
+        return {"client_assertion": lambda: credential.get_token("api://AzureADTokenExchange/.default").token}
+
     def _app(self) -> Any:
         """A fresh client per sign-in: its token cache then never accumulates anyone's tokens."""
         import msal
@@ -73,7 +83,7 @@ class MsalEntra:
         return msal.ConfidentialClientApplication(
             self.settings.entra_client_id,
             authority=self.authority,
-            client_credential=self.settings.entra_client_secret.get_secret_value(),
+            client_credential=self._credential(),
             exclude_scopes=["offline_access"],  # no refresh token: the app calls no API for the user
             http_cache=self.http_cache,
         )

@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from report_writer.api.app import create_app
 from report_writer.auth import AuthError, MsalEntra, _fernet, session_for
+from report_writer.config import settings_without_env_file
 
 TENANT = "tenant-1"
 ALICE = {"oid": "oid-alice", "tid": TENANT, "name": "Alice", "preferred_username": "alice@example.com"}
@@ -220,3 +221,19 @@ def test_msal_state_mismatch_returns_safe_error(app_client, auth_settings, entra
     assert response.status_code == 400
     assert "private-state" not in response.text
     assert app_client.get("/api/me").status_code == 401
+
+
+def test_on_azure_the_managed_identity_replaces_the_client_secret(monkeypatch):
+    signed_in = {"ENTRA_TENANT_ID": TENANT, "ENTRA_CLIENT_ID": "client-1", "SESSION_SECRET": "s"}
+    with pytest.raises(ValueError, match="ENTRA_CLIENT_SECRET"):
+        settings_without_env_file(**{k.lower(): v for k, v in signed_in.items()})
+
+    class FakeCredential:  # azure.identity's, on Azure the managed identity
+        def get_token(self, scope: str) -> Any:
+            assert scope == "api://AzureADTokenExchange/.default"
+            return type("Token", (), {"token": "mi-token"})()
+
+    monkeypatch.setattr("azure.identity.DefaultAzureCredential", FakeCredential)
+    settings = settings_without_env_file(**{k.lower(): v for k, v in signed_in.items()}, entra_managed_identity=True)
+    credential = MsalEntra(settings)._credential()
+    assert credential["client_assertion"]() == "mi-token"  # asked for each token request, so it never goes stale
