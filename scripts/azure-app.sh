@@ -6,7 +6,7 @@
 #   TAG=20261214-abc1234 ...                         # the tag in the registry (default: time + commit)
 #
 # Sign-in: on when the environment has an app registration (scripts/azure-entra.sh). ENTRA_CLIENT_ID comes from the
-# GitHub environment's variables in the workflow; by hand it is looked up by name. The session key (the only secret)
+# GitHub environment's secrets in the workflow; by hand it is looked up by name. The session key (the only secret)
 # is the one the running app has, so a deploy signs no one out; the first deploy with sign-in makes one.
 set -euo pipefail
 cd "$(dirname "$0")/.."

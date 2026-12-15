@@ -72,6 +72,7 @@ jobs:
     if: needs.changes.outputs.infra == 'true'
     permissions: { id-token: write, contents: read }
     uses: ./.github/workflows/deploy-infra.yml
+    secrets: inherit # the environments' ids (masked in the logs)
 
   app:
     needs: [check, changes, infra]
@@ -81,3 +82,4 @@ jobs:
       (needs.infra.result == 'success' || needs.infra.result == 'skipped')
     permissions: { id-token: write, contents: read }
     uses: ./.github/workflows/deploy-app.yml
+    secrets: inherit # the environments' ids (masked in the logs)

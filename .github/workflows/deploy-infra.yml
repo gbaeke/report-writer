@@ -19,15 +19,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: azure/login@v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - run: scripts/azure-infra.sh dev
         env:
           YES: "1"
-          ADMIN_OBJECT_ID: ${{ vars.ADMIN_OBJECT_ID }}
-          ADMIN_NAME: ${{ vars.ADMIN_NAME }}
-          DEPLOYER_PRINCIPAL_ID: ${{ vars.DEPLOYER_PRINCIPAL_ID }}
+          ADMIN_OBJECT_ID: ${{ secrets.ADMIN_OBJECT_ID }}
+          ADMIN_NAME: ${{ secrets.ADMIN_NAME }}
+          DEPLOYER_PRINCIPAL_ID: ${{ secrets.DEPLOYER_PRINCIPAL_ID }}
 
   prod:
     needs: dev
@@ -39,12 +39,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: azure/login@v3
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - run: scripts/azure-infra.sh prod
         env:
           YES: "1"
-          ADMIN_OBJECT_ID: ${{ vars.ADMIN_OBJECT_ID }}
-          ADMIN_NAME: ${{ vars.ADMIN_NAME }}
-          DEPLOYER_PRINCIPAL_ID: ${{ vars.DEPLOYER_PRINCIPAL_ID }}
+          ADMIN_OBJECT_ID: ${{ secrets.ADMIN_OBJECT_ID }}
+          ADMIN_NAME: ${{ secrets.ADMIN_NAME }}
+          DEPLOYER_PRINCIPAL_ID: ${{ secrets.DEPLOYER_PRINCIPAL_ID }}

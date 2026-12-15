@@ -114,13 +114,17 @@ takes over (add first, remove in a later release).
 off to another worker: runs carry on. The graph and its tools must stay compatible (CLAUDE.md, the durable agent
 rules).
 
+**The repository is public, so its workflow logs are too.** The ids the workflows need (subscription, tenant, deploy
+identity, your sign-in name) are no credentials, but they are stored as environment *secrets*, because GitHub masks
+those in the logs. Never print account details from a script that runs in a workflow.
+
 ## Setting up an environment
 
 Run once per environment, signed in with `az login` as someone with Owner on the subscription, and with `gh` signed
 in to the repository. dev is set up; for prod, run the same four steps with `prod`.
 
 ```bash
-scripts/azure-bootstrap.sh prod   # resource group, deploy identity + federated credential, GitHub environment and its variables
+scripts/azure-bootstrap.sh prod   # resource group, deploy identity + federated credential, GitHub environment and its ids
 scripts/azure-infra.sh prod       # the infrastructure (10 to 15 minutes the first time); WHAT_IF=1 shows the changes only
 scripts/azure-entra.sh prod       # the app registration for sign-in; you get Reports.Admin
 scripts/azure-app.sh prod         # build and deploy the app (or run the Deploy app workflow)
@@ -182,7 +186,7 @@ scheduler gives its step to the other worker.
   identity has Cognitive Services OpenAI User on the account.
 - **Sign-in fails with AADSTS700213 / 70021** (no matching federated identity record): the app registration's federated
   credential must name the managed identity's *principal (object) id*. Run `scripts/azure-entra.sh <env>` again.
-- **A deploy job fails at `azure/login`**: the GitHub environment's variables are missing or stale. Run
+- **A deploy job fails at `azure/login`**: the GitHub environment's secrets are missing or stale. Run
   `scripts/azure-bootstrap.sh <env>` again.
 - **The first start hangs in the setup of the checkpoint tables** (fixed in `durable._setup_once`, but keep in mind):
   LangGraph creates its indexes `CONCURRENTLY`, and that waits for every running statement. If a process is killed

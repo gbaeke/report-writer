@@ -28,7 +28,7 @@ use_env() {
 az_login() {
   need az "https://learn.microsoft.com/cli/azure/install-azure-cli"
   local sub
-  sub=$(az account show --query "[name, id]" -o tsv 2>/dev/null | paste -sd ' ') || {
+  sub=$(az account show --query name -o tsv 2>/dev/null) || {
     echo "Not logged in: run az login" >&2
     exit 1
   }

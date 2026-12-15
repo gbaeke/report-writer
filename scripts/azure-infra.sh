@@ -5,9 +5,9 @@
 #   WHAT_IF=1 scripts/azure-infra.sh prod   # only show what would change
 #   YES=1 scripts/azure-infra.sh dev        # do not ask for confirmation
 #
-# Who administers the environment (PostgreSQL admin, Key Vault secrets, scheduler dashboard): ADMIN_OBJECT_ID and
+# Who administers the environment (PostgreSQL admin, scheduler dashboard): ADMIN_OBJECT_ID and
 # ADMIN_NAME, by default you. Who may push images: DEPLOYER_PRINCIPAL_ID, by default you. The workflow sets all three
-# from the GitHub environment's variables (scripts/azure-bootstrap.sh).
+# from the GitHub environment's secrets (scripts/azure-bootstrap.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/azure-lib.sh

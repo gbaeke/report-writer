@@ -9,10 +9,11 @@
 #   - id-github-deploy in that group: the identity GitHub Actions signs in as. No secret: a federated credential trusts
 #     tokens GitHub issues to jobs of this repository that run in the GitHub environment <env>. It is Owner of the
 #     resource group only (Bicep creates role assignments), nothing outside it.
-#   - the GitHub environment <env>: deployments from main only, for prod a required reviewer, and the variables the
+#   - the GitHub environment <env>: deployments from main only, for prod a required reviewer, and the ids the
 #     workflows read (AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, ADMIN_OBJECT_ID, ADMIN_NAME,
-#     DEPLOYER_PRINCIPAL_ID). None of them is a secret. For prod also the repository variable DEPLOY_PROD=true: the
-#     workflows skip their prod jobs until it is set.
+#     DEPLOYER_PRINCIPAL_ID). None is a credential, but they are stored as secrets: GitHub masks those in the logs,
+#     which are public for a public repository. For prod also the repository variable DEPLOY_PROD=true: the workflows
+#     skip their prod jobs until it is set.
 #
 # Then: scripts/azure-infra.sh <env>, scripts/azure-entra.sh <env>, scripts/azure-app.sh <env> (docs/azure.md).
 set -euo pipefail
@@ -69,13 +70,15 @@ if ! gh api "repos/$REPO/environments/$ENV/deployment-branch-policies" --jq '.br
 fi
 
 read -r admin_id admin_name < <(me)
-set_var() { gh variable set "$1" --env "$ENV" --repo "$REPO" --body "$2"; }
-set_var AZURE_CLIENT_ID "$client_id"
-set_var AZURE_TENANT_ID "$(az account show --query tenantId -o tsv)"
-set_var AZURE_SUBSCRIPTION_ID "$(az account show --query id -o tsv)"
-set_var DEPLOYER_PRINCIPAL_ID "$principal_id"
-set_var ADMIN_OBJECT_ID "$admin_id"
-set_var ADMIN_NAME "$admin_name"
+# ids and your sign-in name, not credentials; stored as secrets because GitHub masks those in the logs, and the logs
+# of a public repository are public
+set_secret() { gh secret set "$1" --env "$ENV" --repo "$REPO" --body "$2"; }
+set_secret AZURE_CLIENT_ID "$client_id"
+set_secret AZURE_TENANT_ID "$(az account show --query tenantId -o tsv)"
+set_secret AZURE_SUBSCRIPTION_ID "$(az account show --query id -o tsv)"
+set_secret DEPLOYER_PRINCIPAL_ID "$principal_id"
+set_secret ADMIN_OBJECT_ID "$admin_id"
+set_secret ADMIN_NAME "$admin_name"
 if [ "$ENV" = "prod" ]; then
   # a repository variable: the workflows' prod jobs run only once prod exists
   gh variable set DEPLOY_PROD --repo "$REPO" --body true
