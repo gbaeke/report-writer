@@ -28,8 +28,8 @@ param workerReplicas int = 2
 @description('CPU and memory per replica (Consumption: 0.25 vCPU steps, memory 2 GiB per vCPU).')
 param appCpu string = '0.5'
 param appMemory string = '1Gi'
-param workerCpu string = '0.5'
-param workerMemory string = '1Gi'
+param workerCpu string = '1'
+param workerMemory string = '2Gi'
 
 @description('Shows the "kill worker" button (a demo of crash recovery).')
 param demoMode bool = false

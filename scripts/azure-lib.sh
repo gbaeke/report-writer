@@ -5,7 +5,9 @@
 # shellcheck source=scripts/lib.sh
 source scripts/lib.sh
 
-LOCATION="${LOCATION:-swedencentral}"
+# the resource group's region, and so everything's except the model's (modelLocation in main.bicep). Sweden Central had
+# no capacity for the cheapest PostgreSQL size (December 2026)
+LOCATION="${LOCATION:-northeurope}"
 # az containerapp and az durabletask are extensions: install them when first used, without a prompt (CI has no tty)
 export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 # the GitHub repository whose workflows deploy (used by the scripts that source this file)

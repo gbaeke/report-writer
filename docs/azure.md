@@ -1,6 +1,7 @@
 # Azure: environments, deployment and who signs in to what
 
-The app runs on Azure in two environments, **dev** and **prod**, each in its own resource group in Sweden Central.
+The app runs on Azure in two environments, **dev** and **prod**, each in its own resource group in North Europe, with the
+model in Sweden Central.
 Each one is deployed in two separate parts:
 
 - **The infrastructure** (`infra/main.bicep`) changes rarely: the database, the scheduler, the model, the registry and
@@ -22,10 +23,10 @@ suffix derived from the resource group (`uniqueString`), so `app.bicep` and the 
 |---|---|---|---|
 | Container Apps environment | `cae-<suffix>` | Consumption | — |
 | Web app (API + UI, and the background sweep) | `report-writer` | 0.5 vCPU, 1 GiB, 1 replica, always on | `infra/env/<env>.app.bicepparam` |
-| Workers | `report-writer-worker` | 0.5 vCPU, 1 GiB, 2 replicas, always on | same |
-| PostgreSQL Flexible Server 18 | `pg-<suffix>`, database `report_writer` | Burstable B1ms, 32 GB, 7 days of backups, **in North Europe** (see below) | `infra/env/<env>.infra.bicepparam` |
+| Workers | `report-writer-worker` | 1 vCPU, 2 GiB, 2 replicas, always on | same |
+| PostgreSQL Flexible Server 18 | `pg-<suffix>`, database `report_writer` | Burstable B1ms, 32 GB, 7 days of backups | `infra/env/<env>.infra.bicepparam` |
 | Durable Task Scheduler | `dts-<suffix>`, task hub `report-writer` | Consumption (pay per action) | same |
-| Azure OpenAI | `oai-report-writer-<suffix>`, deployment `gpt-6-luna` | DataZoneStandard (EU data zone), 50K tokens/min | same |
+| Azure OpenAI | `oai-report-writer-<suffix>`, deployment `gpt-6-luna` | DataZoneStandard (EU data zone), 50K tokens/min, **in Sweden Central** | same |
 | Container Registry | `acr<suffix>` | Basic | — |
 | Log Analytics | `log-<suffix>` | pay per GB, 30 days | same |
 | Managed identity | `id-<suffix>` | what the apps run as | — |
@@ -36,12 +37,17 @@ storage). The registry is a few euros. The three always-on replicas cost little 
 charges an idle rate. The scheduler and the model are paid per use. Use the
 [pricing calculator](https://azure.microsoft.com/pricing/calculator/) for real numbers.
 
-**Why PostgreSQL is in North Europe.** In December 2026, Sweden Central had no capacity for Burstable servers:
-B1ms and B2s failed in every zone with `RegionalAllocationFailed`, while General Purpose `Standard_D2ds_v5` worked
-(about ten times the price). So the cheapest tier runs in North Europe (`postgresLocation`), about 30 ms from the
-apps. That is fine for dev, but every query pays it. To keep everything in one region, set
-`postgresLocation = 'swedencentral'` with a size that has capacity there. A server can't move: changing the region
-means a new, empty server, so dump and restore first.
+**Why these regions.** The apps, PostgreSQL and the scheduler must be in the same region. Saving and loading the
+agent's state takes dozens of database round trips per step, so distance adds up fast. The first version had
+PostgreSQL in North Europe and the apps in Sweden Central: at 37 ms per round trip, the smallest transaction took
+150 ms (now 3 ms) and a report of five sections 3m53s. The same report took 1m15s with everything in one region (and
+1 vCPU per worker instead of 0.5). North Europe it is, because Sweden Central had no
+capacity for the cheapest PostgreSQL size (B1ms and B2s failed in every zone with `RegionalAllocationFailed`, December
+2026). The model is the exception (`modelLocation`): a step makes one model call, which takes seconds anyway, and
+Sweden Central has the most models and quota.
+
+The region of everything else is the resource group's, set when `scripts/azure-bootstrap.sh` creates it (`LOCATION`,
+default `northeurope`). Resources can't move: another region means a new environment.
 
 **Why the replicas are always on.** The web app runs the background sweep: it refreshes run status from the scheduler,
 admits queued runs and runs the watchdog. At zero replicas that would stop. The workers hold a stream open to the
@@ -158,8 +164,8 @@ admission limits) are in `infra/env/<env>.app.bicepparam`. Any other setting fro
 **The demo crash button** (`DEMO_MODE`) is on in dev and off in prod. A killed worker restarts in its replica; the
 scheduler gives its step to the other worker.
 
-**Verified on dev (2026-12-14)**:
-- A report ran end to end, with every connection signed in by the managed identity and no keys.
+**Verified on dev (2026-12-14 and 15)**:
+- A report of five sections ran end to end in 1m15s, with every connection signed in by the managed identity and no keys.
 - Crash recovery: a killed worker's run continued on the other worker 11 seconds later, and completed.
 
 ## Left out on purpose

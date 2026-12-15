@@ -19,12 +19,16 @@ if [ "$(az group exists -n "$RG")" = "true" ]; then
       exit 1
     }
   fi
-  openai=$(az cognitiveservices account list -g "$RG" --query "[0].name" -o tsv)
+  read -r openai openai_region < <(az cognitiveservices account list -g "$RG" --query "[0].[name, location]" -o tsv | paste -sd ' ') || true
+  # a deleted workspace keeps its name and region for 14 days, unless it is deleted with --force
+  for logs in $(az monitor log-analytics workspace list -g "$RG" --query "[].name" -o tsv); do
+    az monitor log-analytics workspace delete -g "$RG" -n "$logs" --force --yes -o none
+  done
   echo "== Deleting $RG (takes several minutes)"
   az group delete -n "$RG" --yes
-  if [ -n "$openai" ]; then
-    # deleted Azure OpenAI accounts are kept for 48 hours under their name: purge it, so the environment can be created again
-    az cognitiveservices account purge -l "$LOCATION" -g "$RG" -n "$openai" || true
+  if [ -n "${openai:-}" ] && [ "$openai" != "None" ]; then
+    # a deleted Azure OpenAI account keeps its name and quota for 48 hours: purge it, so the environment can come back
+    az cognitiveservices account purge -l "$openai_region" -g "$RG" -n "$openai"
   fi
 else
   echo "Resource group $RG does not exist."

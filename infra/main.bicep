@@ -14,7 +14,7 @@
 @description('Environment name: dev or prod. Part of the tags; the names come from the resource group.')
 param envName string
 
-@description('Region for everything.')
+@description('Region for everything except the model. Keep the apps, PostgreSQL and the scheduler together: every step of a run makes dozens of database round trips.')
 param location string = resourceGroup().location
 
 @description('Object id of the person who administers this environment: PostgreSQL admin (psql) and the scheduler dashboard.')
@@ -39,9 +39,6 @@ param postgresTier string = 'Burstable'
 @description('PostgreSQL storage in GB (32 is the smallest). It can grow later, never shrink.')
 param postgresStorageGB int = 32
 
-@description('PostgreSQL\'s region. Burstable sizes had no capacity in Sweden Central (December 2026: RegionalAllocationFailed in every zone), so the cheapest tier runs in North Europe, about 30 ms away. Same region: set it to the main region with a size that has capacity there (Standard_D2ds_v5, GeneralPurpose, worked). A server can\'t move: a new region means a new server.')
-param postgresLocation string = location
-
 @description('PostgreSQL availability zone (1, 2 or 3), or empty to let Azure choose. Try another zone when a deploy fails with RegionalAllocationFailed (no capacity for the size).')
 param postgresZone string = ''
 
@@ -55,7 +52,10 @@ param schedulerSku string = 'Consumption'
 @description('Capacity units for the Dedicated SKU (ignored for Consumption).')
 param schedulerCapacity int = 1
 
-@description('The model to deploy, and its version (az cognitiveservices model list -l <region>).')
+@description('The model\'s region. It may differ from the apps\': a step makes one model call, so the distance hardly counts.')
+param modelLocation string = location
+
+@description('The model to deploy, and its version (az cognitiveservices model list -l <modelLocation>).')
 param modelName string = 'gpt-6-luna'
 param modelVersion string = '2026-09-22'
 
@@ -129,7 +129,7 @@ resource acrPush 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!emp
 // -- PostgreSQL: Entra sign-in only (no password exists) ----------------------------------------------------------------
 resource pg 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
   name: 'pg-${suffix}'
-  location: postgresLocation
+  location: location
   tags: tags
   sku: { name: postgresSku, tier: postgresTier }
   properties: {
@@ -146,6 +146,9 @@ resource pg 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
 // the apps sign in as the managed identity (DATABASE_ENTRA_AUTH); they run the migrations, so it is an admin
 module pgAdminApp 'modules/pg-admin.bicep' = {
   name: 'pg-admin-app'
+  // The server takes one management operation at a time: an administrator added while the database or the firewall rule
+  // is being created fails with AadAuthOperationCannotBePerformedWhenServerIsNotAccessible. So: rule, database, admins.
+  dependsOn: [pgDb]
   params: {
     serverName: pg.name
     objectId: identity.properties.principalId
@@ -170,6 +173,7 @@ resource pgAllowAzure 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2
 
 resource pgDb 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2025-08-01' = {
   parent: pg
+  dependsOn: [pgAllowAzure]
   name: 'report_writer'
   properties: { charset: 'UTF8', collation: 'en_US.utf8' }
 }
@@ -214,7 +218,7 @@ resource schedulerAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 // -- Azure OpenAI: one deployment, Entra sign-in only -------------------------------------------------------------------
 resource openai 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: 'oai-report-writer-${suffix}'
-  location: location
+  location: modelLocation
   tags: tags
   kind: 'OpenAI'
   sku: { name: 'S0' }
