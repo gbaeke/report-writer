@@ -38,11 +38,17 @@ az group create -n "$RG" -l "$LOCATION" --tags app=report-writer "environment=$E
 echo "== Deploy identity for GitHub Actions"
 az identity create -g "$RG" -n id-github-deploy -l "$LOCATION" -o none
 read -r client_id principal_id < <(az identity show -g "$RG" -n id-github-deploy --query "[clientId, principalId]" -o tsv | paste -sd ' ')
-subject="repo:$REPO:environment:$ENV"
-if [ -z "$(az identity federated-credential list -g "$RG" --identity-name id-github-deploy --query "[?subject=='$subject'].name" -o tsv)" ]; then
-  az identity federated-credential create -g "$RG" --identity-name id-github-deploy -n "github-$ENV" \
-    --issuer https://token.actions.githubusercontent.com --subject "$subject" --audiences api://AzureADTokenExchange -o none
-fi
+# GitHub's token names the repository by name (repo:owner/name:...) or, for newer repositories, with immutable ids
+# (repo:owner@<owner id>/name@<repo id>:...), which survive renames. Trust both forms.
+read -r owner_id repo_id < <(gh api "repos/$REPO" --jq '"\(.owner.id) \(.id)"')
+n=0
+for subject in "repo:$REPO:environment:$ENV" "repo:${REPO%/*}@$owner_id/${REPO#*/}@$repo_id:environment:$ENV"; do
+  n=$((n + 1))
+  if [ -z "$(az identity federated-credential list -g "$RG" --identity-name id-github-deploy --query "[?subject=='$subject'].name" -o tsv)" ]; then
+    az identity federated-credential create -g "$RG" --identity-name id-github-deploy -n "github-$ENV-$n" \
+      --issuer https://token.actions.githubusercontent.com --subject "$subject" --audiences api://AzureADTokenExchange -o none
+  fi
+done
 rg_id=$(az group show -n "$RG" --query id -o tsv)
 if [ -z "$(az role assignment list --assignee "$principal_id" --scope "$rg_id" --role Owner --query "[].id" -o tsv)" ]; then
   # a new identity can take a few seconds to replicate
