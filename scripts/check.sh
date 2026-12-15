@@ -36,6 +36,17 @@ rm -rf "$before"
 step "frontend: prettier, oxlint and build (type check)"
 (cd frontend && npm run --silent format:check && npm run --silent lint && npm run --silent build)
 
+step "infra: Bicep build and lint"
+if command -v az >/dev/null; then
+  for f in infra/*.bicep; do az bicep build --file "$f" --stdout >/dev/null; done
+  for f in infra/env/*.bicepparam; do
+    # placeholders for the values the deploy scripts pass in
+    ADMIN_OBJECT_ID=x ADMIN_NAME=x IMAGE=x az bicep build-params --file "$f" --stdout >/dev/null
+  done
+else
+  echo "skipped: az (the Azure CLI, with Bicep) is not installed"
+fi
+
 step "shellcheck"
 if command -v shellcheck >/dev/null; then
   shellcheck -x scripts/*.sh .claude/hooks/*.sh

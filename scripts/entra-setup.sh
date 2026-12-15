@@ -10,8 +10,9 @@
 #   - redirect URIs <url>/auth/callback and post-sign-out page <url>/auth/signed-out, exact, per app URL
 #   - the app role Reports.Admin (in the ID token's `roles` claim), assigned to the given user. Everyone else in the
 #     tenant can sign in as a normal user.
-#   - a client secret valid for 180 days, written into .env (never printed). On Azure, use a managed identity as a
-#     federated credential instead: no secret at all.
+#   - a client secret valid for 180 days, written into .env (never printed).
+#   - On Azure (scripts/azure-entra.sh sets ENTRA_MANAGED_IDENTITY to the app identity's principal id): no secret at
+#     all. A federated credential lets that managed identity sign the app in instead, and .env is left alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -78,6 +79,17 @@ if [ "$assigned" = "0" ]; then
   done
 else
   echo "$admin_upn already has $role_value"
+fi
+
+if [ -n "${ENTRA_MANAGED_IDENTITY:-}" ]; then
+  if [ -z "$(az ad app federated-credential list --id "$app_id" --query "[?subject=='$ENTRA_MANAGED_IDENTITY'].name" -o tsv)" ]; then
+    az ad app federated-credential create --id "$app_id" --parameters "{\"name\": \"mi-$ENTRA_MANAGED_IDENTITY\",
+      \"issuer\": \"https://login.microsoftonline.com/$tenant_id/v2.0\", \"subject\": \"$ENTRA_MANAGED_IDENTITY\",
+      \"audiences\": [\"api://AzureADTokenExchange\"], \"description\": \"The app's managed identity signs it in\"}" -o none
+    echo "The managed identity $ENTRA_MANAGED_IDENTITY signs the app in (federated credential, no secret)"
+  fi
+  echo "ENTRA_CLIENT_ID=$app_id"
+  exit 0
 fi
 
 [ -f .env ] || cp .env.example .env

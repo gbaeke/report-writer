@@ -45,3 +45,11 @@ grep -ho 'uses: [^ ]*' .github/workflows/*.yml | sort -u | while read -r _ actio
   latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || echo "?")
   [ "${latest%%.*}" = "$pinned" ] || printf '%-28s %-6s -> %s\n' "$repo" "$pinned" "$latest"
 done
+
+step "Bicep API versions (the linter flags those older than two years)"
+if command -v az >/dev/null; then
+  stale=$(for f in infra/*.bicep; do az bicep lint --file "$f" 2>&1; done | grep use-recent-api-versions | sort -u)
+  echo "${stale:-all within two years}"
+else
+  echo "skipped: az is not installed"
+fi

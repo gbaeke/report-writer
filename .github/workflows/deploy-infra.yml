@@ -1,0 +1,50 @@
+# The infrastructure (infra/main.bicep) of dev, then of prod after a manual approval (the GitHub environment prod
+# requires a reviewer). CI calls it on main when infra/ changes; run it by hand from the Actions tab too.
+# Each job signs in to Azure as its environment's deploy identity (OIDC, no stored secret): docs/azure.md.
+name: Deploy infrastructure
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  id-token: write # the OIDC token Azure trusts
+  contents: read
+
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency: { group: infra-dev, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: scripts/azure-infra.sh dev
+        env:
+          YES: "1"
+          ADMIN_OBJECT_ID: ${{ vars.ADMIN_OBJECT_ID }}
+          ADMIN_NAME: ${{ vars.ADMIN_NAME }}
+          DEPLOYER_PRINCIPAL_ID: ${{ vars.DEPLOYER_PRINCIPAL_ID }}
+
+  prod:
+    needs: dev
+    if: vars.DEPLOY_PROD == 'true' # set by scripts/azure-bootstrap.sh prod: until then, dev only
+    runs-on: ubuntu-latest
+    environment: prod # waits for approval
+    concurrency: { group: infra-prod, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: scripts/azure-infra.sh prod
+        env:
+          YES: "1"
+          ADMIN_OBJECT_ID: ${{ vars.ADMIN_OBJECT_ID }}
+          ADMIN_NAME: ${{ vars.ADMIN_NAME }}
+          DEPLOYER_PRINCIPAL_ID: ${{ vars.DEPLOYER_PRINCIPAL_ID }}

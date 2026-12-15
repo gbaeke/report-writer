@@ -119,19 +119,21 @@ scripts/check.sh            # lint, types, tests: what CI runs
 answer, completion. It is skipped when the emulator isn't running (`docker compose up -d dts`). No test calls a real
 model. API docs: http://localhost:8306/api/docs
 
+## Azure
+
+dev and prod, each with its own resource group, deployed by GitHub Actions: the infrastructure (`infra/main.bicep`)
+and the app (`infra/app.bicep`) separately, dev first, prod after your approval. Container Apps run the web app and
+two workers; PostgreSQL Flexible Server, Durable Task Scheduler and Azure OpenAI sit next to them. Everything signs in
+with the managed identity, so no keys, passwords or client secrets exist. How it fits together, how to set up an
+environment, and how to operate it: [docs/azure.md](docs/azure.md).
+
 ## Before production
 
 Not done yet, on purpose (local demo first):
 
-- **Azure**: Container Apps for the app and the workers (at least 2 replicas), Azure Durable Task Scheduler (managed
-  identity with *Durable Task Data Contributor*; `DTS_ENDPOINT=https://...` already switches to
-  `DefaultAzureCredential`), PostgreSQL Flexible Server with Entra auth (the checkpointer pool needs the token
-  callback described in the blueprint's `database.md`), the model on Foundry. Not tested on Azure DTS yet: how fast
-  another replica takes over a step after a crash.
-- **Sign-in on Azure**: run `scripts/entra-setup.sh <admin> https://<app url>` to add the app's redirect URIs, set
-  `PUBLIC_URL`, and replace the client secret with a managed identity as federated credential (no secret to rotate).
-  To have someone lose access before their session ends (8 h), shorten `SESSION_HOURS` or add a server-side session
-  store with revocation. Manage admins with a group assigned to the role rather than single users.
+- **Sign-in**: to have someone lose access before their session ends (8 h), shorten `SESSION_HOURS` or add a
+  server-side session store with revocation. Manage admins with a group assigned to the role rather than single users.
+- **Private networking** on Azure (a VNet and private endpoints): see [docs/azure.md](docs/azure.md).
 - **Scaling** each API replica currently runs a status sweep. For large deployments, share that work across replicas
   or elect a single poller.
 - **Cleanup**: finished runs keep their DTS history and checkpoints until deleted. Add a job that deletes old runs

@@ -1,8 +1,13 @@
+# The checks on every push and pull request. On main, after they pass, the deploys: the infrastructure when infra/
+# changed, then the app when it changed (both to dev, then to prod after approval). docs/azure.md.
 name: CI
 on:
   pull_request:
   push:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -38,3 +43,41 @@ jobs:
         working-directory: frontend
       - run: uv sync --locked
       - run: scripts/check.sh
+
+  # what this push to main changed: the infrastructure, the app, or neither (docs only)
+  changes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      infra: ${{ steps.diff.outputs.infra }}
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BEFORE" HEAD)
+          else
+            files=$(git ls-files) # a new branch or a force push: deploy everything
+          fi
+          has() { grep -qE "$1" <<<"$files" && echo true || echo false; }
+          echo "infra=$(has '^(infra/(main\.bicep|modules/|env/[a-z]+\.infra\.|bicepconfig)|scripts/azure-(infra|lib)\.sh)')" >>"$GITHUB_OUTPUT"
+          echo "app=$(has '^(src/|frontend/|migrations/|samples/|Dockerfile|pyproject\.toml|uv\.lock|alembic\.ini|infra/(app\.bicep|env/[a-z]+\.app\.)|scripts/azure-(app|lib)\.sh)')" >>"$GITHUB_OUTPUT"
+
+  infra:
+    needs: [check, changes]
+    if: needs.changes.outputs.infra == 'true'
+    permissions: { id-token: write, contents: read }
+    uses: ./.github/workflows/deploy-infra.yml
+
+  app:
+    needs: [check, changes, infra]
+    # after the infrastructure when it changed too; skipped infra is fine, failed infra stops the app
+    if: >-
+      !cancelled() && needs.check.result == 'success' && needs.changes.outputs.app == 'true' &&
+      (needs.infra.result == 'success' || needs.infra.result == 'skipped')
+    permissions: { id-token: write, contents: read }
+    uses: ./.github/workflows/deploy-app.yml

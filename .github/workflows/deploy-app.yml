@@ -1,0 +1,67 @@
+# The app (infra/app.bicep: the web app and the workers): one image, built once, deployed to dev, then to prod after
+# a manual approval (the GitHub environment prod requires a reviewer). CI calls it on main when the app changes, after
+# the checks pass; run it by hand from the Actions tab too. Sign-in to Azure: OIDC, no stored secret (docs/azure.md).
+name: Deploy app
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  id-token: write # the OIDC token Azure trusts
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tag
+        run: echo "tag=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)" >>"$GITHUB_OUTPUT"
+      - run: docker build -t report-writer:ci . && docker save report-writer:ci | gzip >image.tar.gz
+      - uses: actions/upload-artifact@v7
+        with: { name: image, path: image.tar.gz, retention-days: 7 }
+
+  dev:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency: { group: app-dev, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: image }
+      - run: docker load <image.tar.gz
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: scripts/azure-app.sh dev
+        env:
+          IMAGE_SOURCE: report-writer:ci
+          TAG: ${{ needs.build.outputs.tag }}
+          ENTRA_CLIENT_ID: ${{ vars.ENTRA_CLIENT_ID }}
+
+  prod:
+    needs: [build, dev]
+    if: vars.DEPLOY_PROD == 'true' # set by scripts/azure-bootstrap.sh prod: until then, dev only
+    runs-on: ubuntu-latest
+    environment: prod # waits for approval
+    concurrency: { group: app-prod, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: image }
+      - run: docker load <image.tar.gz
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: scripts/azure-app.sh prod
+        env:
+          IMAGE_SOURCE: report-writer:ci
+          TAG: ${{ needs.build.outputs.tag }}
+          ENTRA_CLIENT_ID: ${{ vars.ENTRA_CLIENT_ID }}
